@@ -5,8 +5,9 @@ on:
   # Winter (Nov-Mar, CET = UTC+1): run 4x/day to catch plow passes.
   # Spring/Autumn (Oct, Apr): run once a day.
   schedule:
-    # Winter: 06:00, 12:00, 18:00, 00:00 CET
-    - cron: "5 5,11,17,23 * 11,12,1,2,3 *"
+    # Winter: 05:30, 06:00, 06:30, 07:00, 07:30, 08:00, 12:00, 18:00, 00:00 CET
+    - cron: "30 4,5,6 * 11,12,1,2,3 *"
+    - cron: "0 5,6,7,11,17,23 * 11,12,1,2,3 *"
     # Spring/Autumn: 08:00 CET daily
     - cron: "5 7 * 4,5,9,10 *"
   workflow_dispatch:
