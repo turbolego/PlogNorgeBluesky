@@ -23,6 +23,7 @@ import math
 import os
 import re
 import sys
+import time
 from datetime import datetime, timezone
 
 import requests
@@ -34,6 +35,49 @@ load_dotenv()
 
 BSKY_HANDLE = os.getenv("BSKY_HANDLE")
 BSKY_PASSWORD = os.getenv("BSKY_PASSWORD")
+
+# HTTP codes that can be transient on PlogNorge's shared QA farm: a 404
+# during an app rebuild, 429/5xx under load. Retried with linear backoff;
+# anything else (400/401/403) is returned immediately.
+RETRYABLE_HTTP = {404, 408, 429, 500, 502, 503, 504}
+MAX_REQUEST_ATTEMPTS = 6
+REQUEST_RETRY_DELAY_S = 2
+
+
+def retry_request(
+    s: requests.Session,
+    method: str,
+    url: str,
+    max_attempts: int = MAX_REQUEST_ATTEMPTS,
+    base_delay: float = REQUEST_RETRY_DELAY_S,
+    **kwargs,
+) -> requests.Response:
+    """Run one request, retrying connection errors and transient HTTP codes.
+
+    The last attempt's failure is raised as a RuntimeError so callers get a
+    single clear error after the whole backoff window.
+    """
+    last: object = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            r = s.request(method, url, **kwargs)
+        except requests.RequestException as e:
+            r = None
+            last = f"connection error: {e}"
+        else:
+            if r.status_code not in RETRYABLE_HTTP:
+                return r
+            last = f"HTTP {r.status_code}"
+        if attempt < max_attempts:
+            delay = base_delay * attempt
+            logging.warning(
+                "Transient PlogNorge failure (%s: %s); retry %d/%d in %ds",
+                url, last, attempt, max_attempts - 1, delay,
+            )
+            time.sleep(delay)
+    raise RuntimeError(
+        f"PlogNorge request {method} {url} failed after {max_attempts} attempts: {last}"
+    )
 
 # Used when the status group can't be fetched (PlogNorge's usual defaults).
 DEFAULT_STATUS_GROUP = {
@@ -151,7 +195,7 @@ def fetch_status_session(cfg: Config) -> requests.Session:
             "Referer": page,
         }
     )
-    r = s.get(page, timeout=30, allow_redirects=False)
+    r = retry_request(s, "GET", page, allow_redirects=False, timeout=30)
     if r.status_code != 200:
         raise RuntimeError(
             f"PlogNorge area '{cfg.area}' not found ({page} -> HTTP {r.status_code})"
@@ -166,7 +210,7 @@ def fetch_status_session(cfg: Config) -> requests.Session:
 
 def get_status_groups(cfg: Config, s: requests.Session | None = None) -> list[dict]:
     s = s or fetch_status_session(cfg)
-    r = s.get(f"{cfg.base_url}/Home/GetStatusGroups", timeout=30)
+    r = retry_request(s, "GET", f"{cfg.base_url}/Home/GetStatusGroups", timeout=30)
     r.raise_for_status()
     return r.json() or []
 
@@ -191,7 +235,9 @@ def get_plognorge_data(cfg: Config) -> tuple[dict, list[dict]]:
     """Return (status_group, segments) for the configured area."""
     s = fetch_status_session(cfg)
     group = resolve_status_group(cfg, get_status_groups(cfg, s))
-    pr = s.post(
+    pr = retry_request(
+        s,
+        "POST",
         f"{cfg.base_url}/Home/GetVisits",
         json={
             "Date": datetime.now(timezone.utc).isoformat(),
