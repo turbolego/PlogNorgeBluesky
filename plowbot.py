@@ -108,73 +108,121 @@ logging.basicConfig(
 # Change detection
 #
 # When [post].post_on_changes_only is true (the default), the bot only posts
-# to Bluesky if at least one road segment in the selected area changed since
-# the previous run. The last-seen state is persisted to a small JSON file
-# (committed back to the repo by the workflow) so it survives across runs.
+# to Bluesky if at least one road segment in the selected area changes *colour*
+# since the previous run. The last-seen colours are persisted to a small JSON
+# file (committed back to the repo by the workflow) so they survive across runs.
+#
+# Colour is the right signal: the map draws each segment with PlogNorge's
+# status colour, and a segment's colour changes when it is plowed or when it
+# ages across the status group's thresholds. A new plow visit that refreshes
+# LatestVisitTime but leaves the segment in the same colour bucket (e.g. it
+# was already "plowed within 12 h") must not trigger a post, while a colour
+# change caused by aging must.
 # ---------------------------------------------------------------------------
-def segment_signature(near: list[dict]) -> dict[str, str]:
-    """Stable per-segment signature: {segment_id: last_visit_raw}.
+STATE_VERSION = 2
 
-    A segment counts as 'changed' when its raw PlogNorge LatestVisitTime
-    differs from the stored value, or when the set of in-area segments
-    changes.
+
+def segment_signature(near: list[dict], group: dict) -> dict[str, str]:
+    """Per-segment signature: {segment_id: rendered colour}.
+
+    This is exactly the colour the map uses for each segment (falling back to
+    the status group's "not visited" colour), so a change here means the
+    published map changed. Segment ids are keys, so a segment entering or
+    leaving the radius also counts as a change.
     """
+    fallback = str(group.get("ColorHexNotVisited") or "#ff0000").strip().lower()
     sig: dict[str, str] = {}
     for s in near:
         ident = str(s.get("id"))
-        sig[ident] = s.get("last_visit_raw") or ""
+        color = s.get("color") or fallback
+        sig[ident] = str(color).strip().lower()
     return sig
 
 
-def load_state(cfg: Config) -> dict[str, str] | None:
-    """Return the previously stored segment signature, or None if absent."""
+def _read_state(cfg: Config) -> tuple[dict[str, str] | None, bool]:
+    """Return (stored colours, is_legacy).
+
+    `segments` is None when the state file is missing or unreadable. The
+    boolean is True for the old timestamp-only format, whose values are
+    LatestVisitTime strings rather than colours.
+    """
     import os
     p = os.path.join(os.getcwd(), cfg.state_file)
     if not os.path.exists(p):
-        return None
+        return None, False
     try:
         with open(p, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return data.get("segments")
-    except (json.JSONDecodeError, OSError, AttributeError) as e:
+    except (json.JSONDecodeError, OSError) as e:
         logging.warning("Could not read state file %s: %s", p, e)
+        return None, False
+    segments = data.get("segments") if isinstance(data, dict) else None
+    if not isinstance(segments, dict):
+        return None, False
+    # v1 stored LatestVisitTime strings; v2 stores colours (#rrggbb).
+    legacy = any(
+        not (isinstance(v, str) and v.strip().startswith("#"))
+        for v in segments.values()
+    )
+    return {str(k): str(v).strip().lower() for k, v in segments.items()}, legacy
+
+
+def load_state(cfg: Config) -> dict[str, str] | None:
+    """Return the previously stored colour signature, or None if absent/legacy."""
+    segments, legacy = _read_state(cfg)
+    if segments is None or legacy:
         return None
+    return segments
 
 
 def save_state(cfg: Config, signature: dict[str, str]) -> None:
-    """Persist the current segment signature for the next run's comparison.
+    """Persist the current colour signature for the next run's comparison.
 
     No-op when the stored signature is unchanged, so the state file (and any
-    git commit of it) only churns when a segment actually changed.
+    git commit of it) only churns when a segment's colour actually changed.
     """
     import os
     from datetime import datetime, timezone
-    if load_state(cfg) == signature:
+    previous, legacy = _read_state(cfg)
+    if not legacy and previous == signature:
         return
     p = os.path.join(os.getcwd(), cfg.state_file)
     payload = {
+        "version": STATE_VERSION,
         "updated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "segments": signature,
     }
     with open(p, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2, sort_keys=True)
-    logging.info("Saved segment state to %s", p)
+    logging.info("Saved segment colour state to %s", p)
 
 
-def has_segment_changes(cfg: Config, near: list[dict]) -> bool:
-    """True when the current signature differs from the stored one.
+def has_segment_changes(cfg: Config, near: list[dict], group: dict) -> bool:
+    """True when the current colours differ from the stored ones.
 
     With no stored state (first run), return True so the initial baseline
-    snapshot is posted once.
+    snapshot is posted once. A legacy timestamp-only state is migrated to the
+    current colours without posting: the old colours are not recoverable.
     """
     if not cfg.post_on_changes_only:
         return True
-    current = segment_signature(near)
-    previous = load_state(cfg)
+    current = segment_signature(near, group)
+    previous, legacy = _read_state(cfg)
     if previous is None:
         logging.info("No prior state found - posting initial baseline snapshot")
         return True
-    return current != previous
+    if legacy:
+        logging.info(
+            "Legacy timestamp-only state found - adopting current colours as "
+            "baseline without posting (old colours are not recoverable)"
+        )
+        save_state(cfg, current)
+        return False
+    if current != previous:
+        changed = sorted(k for k in current if previous.get(k) != current[k])
+        logging.info("Colour change on segment(s): %s", ", ".join(changed))
+        return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -575,22 +623,23 @@ def main() -> int:
         logging.warning("Map image render failed, posting text only: %s", e)
 
     # Change detection: when post_on_changes_only is set (default), skip the
-    # Bluesky post unless at least one in-area road segment changed since the
-    # previous run. The map is still (re)rendered and committed each time.
-    changed = has_segment_changes(cfg, near)
+    # Bluesky post unless at least one in-area road segment's colour changed
+    # since the previous run. The map is still (re)rendered and committed each
+    # time.
+    changed = has_segment_changes(cfg, near, group)
     if cfg.post_on_changes_only and not changed:
         logging.info(
-            "No road segments in '%s' changed since the last run - "
+            "No road-segment colours in '%s' changed since the last run - "
             "skipping Bluesky post (post_on_changes_only)",
             cfg.area,
         )
-        save_state(cfg, segment_signature(near))
+        save_state(cfg, segment_signature(near, group))
         if image_path:
-            logging.info("Map image saved to %s (no post: no changes)", image_path)
+            logging.info("Map image saved to %s (no post: no colour changes)", image_path)
         return 0
 
-    # Persist the current segment state so the next run can detect changes.
-    save_state(cfg, segment_signature(near))
+    # Persist the current colours so the next run can detect changes.
+    save_state(cfg, segment_signature(near, group))
 
     if args.dry_run or args.no_post:
         ok = dry_run(text)
