@@ -633,7 +633,9 @@ def main() -> int:
             "skipping Bluesky post (post_on_changes_only)",
             cfg.area,
         )
-        save_state(cfg, segment_signature(near, group))
+        # save_state() is only needed on the posting path; has_segment_changes()
+        # already persists a legacy migration, and when colours are unchanged
+        # the state is current.
         if image_path:
             logging.info("Map image saved to %s (no post: no colour changes)", image_path)
         return 0
