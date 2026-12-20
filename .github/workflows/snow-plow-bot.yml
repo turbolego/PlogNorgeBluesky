@@ -44,6 +44,11 @@ jobs:
       - name: Run tests
         run: python -m unittest discover -s tests -v
 
+      - name: Log PlogNorge live vehicle check
+        continue-on-error: true
+        # Read-only diagnostic: logs status/count/keys, not raw coordinates.
+        run: python check_active_vehicles.py
+
       - name: Run snow plow bot
         env:
           BSKY_HANDLE: ${{ secrets.BSKY_HANDLE }}
