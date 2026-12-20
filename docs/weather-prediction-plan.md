@@ -155,6 +155,37 @@ snow depth.
   agreement, but that is a ceiling, not a target. A practical target for this
   bot is at most one request per location per 10–15 minutes, with caching.
 
+### 3.3 Verified data availability (2026-12-20)
+
+Checked the public PlogNorge map/API (Mobiwin/BM RS QA instance) for Bærum
+group 80 and Trondheim groups 77/59, plus Bergen group 55:
+
+- The map exposes past status/visits only. `GetVisits` returns
+  `MaintenanceObjectVisits` with `LatestVisitTime`; observed maximum values were
+  2026-12-19 17:59 (Bærum) and 2026-12-20 00:06 (Trondheim 59). No future
+  timestamps were present.
+- The time slider is past/current only: Bærum group 80 is enabled with 24 hours
+  back and 1-hour steps; Trondheim 77 and Bergen 55 are disabled; Trondheim 59
+  is enabled with 0 hours back (current only).
+- Passing future dates (+7 d/+30 d) to `GetVisits` returns the same historical
+  segment list and the same latest past timestamp; it does not return planned
+  work.
+- `GetStatusGroups` contains only colours, past thresholds (minutes/hours/days),
+  and display flags (`ShowVisitDetails`, `ShowVehicleList`); there are no
+  planned/work-order fields.
+- The client calls only `GetStatusGroupsPollIntervalMinutes`,
+  `StatusGroupsLegend`, `GetTimeSliderSettings`, `GetVisits`,
+  `GetVisitDetails`, `GetActiveVehiclesPositions`, and `GetVehicleList`; there
+  is no planned/forecast/work-order endpoint. The JavaScript contains no
+  "planlagt"/"kommende"/"framtidig" strings.
+- `GetActiveVehiclesPositions` returned `[]` for Bærum 80 and Trondheim 59; if
+  populated, it would be live vehicle positions, not planned work.
+
+Conclusion: the public PlogNorge web map/API is past-work only. BM's broader
+Road Service System product includes planning from planning to invoicing, but
+that data is not exposed in PlogNorge. For planned road work, use the
+municipality/BM internal system or a separate data feed.
+
 ## 4. Proposed prediction logic
 
 ### 4.1 Per-hour features
