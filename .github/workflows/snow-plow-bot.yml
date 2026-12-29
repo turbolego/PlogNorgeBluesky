@@ -47,6 +47,7 @@ jobs:
       - name: Log PlogNorge live vehicle check
         continue-on-error: true
         # Read-only diagnostic: logs status/count/keys, not raw coordinates.
+        # Raw output needs PLOG_ALLOW_RAW_BODY=1 and is intentionally not used here.
         run: python check_active_vehicles.py
 
       - name: Run snow plow bot
