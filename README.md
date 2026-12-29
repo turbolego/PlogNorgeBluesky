@@ -138,6 +138,22 @@ GitHub Actions ([`snow-plow-bot.yml`](.github/workflows/snow-plow-bot.yml))
 runs the bot on a schedule — several times a day in November–March and daily
 in spring/autumn — and commits the updated map image to `main`.
 
+### Live vehicle check
+
+The workflow also calls `Home/GetActiveVehiclesPositions` for the configured
+status group and logs the HTTP status, count, and keys to the Actions log. It
+is read-only and does not affect posting. By default raw coordinates are not
+logged.
+
+`--full` prints the raw response (it may include live vehicle locations), but
+only when `PLOG_ALLOW_RAW_BODY=1` is also set, so it cannot be enabled by
+accident in a workflow. Requests time out after 60s (`PLOG_REQUEST_TIMEOUT`
+overrides); a hung endpoint cannot stall CI. If the endpoint is empty or
+returns 403 the step logs an error and exits non-zero, but
+`continue-on-error: true` keeps the snowplow bot running. No credentials are
+read from Actions secrets for this endpoint: the anti-forgery token is fetched
+from the area page at runtime and headers are never logged.
+
 ## Reference
 
 - PlogNorge live maps: see the table above
