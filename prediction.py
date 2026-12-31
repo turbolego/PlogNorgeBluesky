@@ -21,11 +21,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime, parsedate_to_datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -58,29 +60,220 @@ MET_UA = "PlogNorgeBluesky/1.1 (+https://github.com/turbolego/PlogNorgeBluesky)"
 MET_URL = "https://api.met.no/weatherapi/locationforecast/2.0/complete"
 
 
-def fetch_forecast(latitude: float, longitude: float) -> tuple[dict[str, Any], str]:
-    """Fetch the MET complete forecast; returns (payload, url)."""
-    url = (
-        f"{MET_URL}?lat={latitude:.4f}&lon={longitude:.4f}"
+DEFAULT_MET_CACHE_FILE = ".cache/met_forecast.json"
+DEFAULT_MET_TTL_SECONDS = 1800
+MET_MAX_ATTEMPTS = 3
+
+
+def _met_url(base_url: str, latitude: float, longitude: float) -> str:
+    """Build the request URL with coordinates rounded to at most 4 decimals."""
+    return f"{base_url}?lat={latitude:.4f}&lon={longitude:.4f}"
+
+
+def _http_date(value: datetime) -> str:
+    return format_datetime(value.astimezone(timezone.utc), usegmt=True)
+
+
+def _parse_http_date(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _retry_after(response: requests.Response, now: datetime) -> float | None:
+    value = response.headers.get("Retry-After")
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    retry_at = _parse_http_date(value)
+    if retry_at is None:
+        return None
+    return max(0.0, (retry_at - now).total_seconds())
+
+
+def _resolve_cache_path(cache_file: str | Path) -> Path:
+    path = Path(cache_file).expanduser()
+    return path if path.is_absolute() else REPO / path
+
+
+def _read_cache(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("payload"), dict):
+        return None
+    return data
+
+
+def _write_cache(path: Path, record: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
+        json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
+    os.replace(temporary, path)
+
+
+def _safe_write_cache(path: Path, record: dict[str, Any]) -> None:
+    try:
+        _write_cache(path, record)
+    except OSError as exc:
+        logging.warning("MET forecast cache write failed (%s): %s", path, exc)
+
+
+def _cache_expiry(
+    record: dict[str, Any], ttl_seconds: float, now: datetime
+) -> datetime | None:
+    """Effective freshness: min(Expires, fetched_at + TTL)."""
+    fetched = _parse_http_date(record.get("fetched_at"))
+    if fetched is None:
+        return None
+    expiry = fetched + timedelta(seconds=float(ttl_seconds))
+    stored_expires = _parse_http_date(record.get("expires_at"))
+    if stored_expires is not None:
+        expiry = min(expiry, stored_expires)
+    return expiry
+
+
+def _request_forecast(
+    url: str,
+    *,
+    session: requests.Session,
+    sleep: Callable[[float], None],
+    now: datetime,
+    if_modified_since: str | None = None,
+) -> requests.Response:
+    """GET the forecast, backing off on 429/5xx and honoring Retry-After."""
+    headers = {"User-Agent": MET_UA, "Accept": "application/json"}
+    if if_modified_since:
+        headers["If-Modified-Since"] = if_modified_since
     last_error = "unknown error"
-    for attempt in range(3):
+    for attempt in range(MET_MAX_ATTEMPTS):
         try:
-            response = requests.get(
-                url,
-                headers={"User-Agent": MET_UA, "Accept": "application/json"},
-                timeout=30,
-            )
-            if response.status_code == 200:
-                return response.json(), url
-            last_error = f"HTTP {response.status_code}"
-            if response.status_code not in (429, 500, 502, 503, 504):
-                response.raise_for_status()
+            response = session.get(url, headers=headers, timeout=30)
         except requests.RequestException as exc:
             last_error = str(exc)
-        if attempt < 2:
-            time.sleep(2 * (attempt + 1))
+        else:
+            status = response.status_code
+            if status in (200, 203, 304):
+                return response
+            if status == 429 or 500 <= status < 600:
+                last_error = f"HTTP {status}"
+                retry_after = _retry_after(response, now)
+                if attempt < MET_MAX_ATTEMPTS - 1:
+                    sleep(retry_after if retry_after is not None else 2 * (attempt + 1))
+                continue
+            raise RuntimeError(f"MET forecast request failed: HTTP {status}")
+        if attempt < MET_MAX_ATTEMPTS - 1:
+            sleep(2 * (attempt + 1))
     raise RuntimeError(f"MET forecast request failed: {last_error}")
+
+
+def fetch_forecast_cached(
+    latitude: float,
+    longitude: float,
+    *,
+    cache_file: str | Path = DEFAULT_MET_CACHE_FILE,
+    ttl_seconds: float = DEFAULT_MET_TTL_SECONDS,
+    base_url: str = MET_URL,
+    session: requests.Session | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    now: datetime | None = None,
+) -> tuple[dict[str, Any], str]:
+    """Fetch the MET complete forecast, reusing a local disk cache.
+
+    The cache record stores ``request_url``, ``fetched_at``, ``expires_at``,
+    ``last_modified`` and ``payload``.  Freshness is min(Expires,
+    fetched_at + ttl).  When expired, the stored Last-Modified is sent as
+    If-Modified-Since; a 304 reuses the cached body and refreshes the metadata.
+    """
+    now = now or datetime.now(timezone.utc)
+    url = _met_url(base_url, latitude, longitude)
+    path = _resolve_cache_path(cache_file)
+    record = _read_cache(path)
+    if_modified_since = None
+    if record is not None and record.get("request_url") == url:
+        expiry = _cache_expiry(record, ttl_seconds, now)
+        if expiry is not None and now < expiry:
+            logging.info(
+                "MET forecast: cache hit (fresh until %s)", record.get("expires_at")
+            )
+            return record["payload"], url
+        if_modified_since = record.get("last_modified")
+
+    session = session or requests.Session()
+    response = _request_forecast(
+        url,
+        session=session,
+        sleep=sleep,
+        now=now,
+        if_modified_since=if_modified_since,
+    )
+    if response.status_code == 304:
+        if record is None:
+            raise RuntimeError("MET returned 304 Not Modified without a cached response")
+        payload = record["payload"]
+        last_modified = response.headers.get("Last-Modified") or record.get(
+            "last_modified"
+        )
+        expires = _parse_http_date(response.headers.get("Expires"))
+        if expires is None:
+            expires = _parse_http_date(record.get("expires_at"))
+        fetched = now
+        expiry = fetched + timedelta(seconds=float(ttl_seconds))
+        if expires is not None:
+            expiry = min(expiry, expires)
+        _safe_write_cache(
+            path,
+            {
+                "request_url": url,
+                "fetched_at": _http_date(fetched),
+                "expires_at": _http_date(expiry),
+                "last_modified": last_modified,
+                "payload": payload,
+            },
+        )
+        logging.info("MET forecast: 304 Not Modified; reused cached payload")
+        return payload, url
+
+    if response.status_code == 203:
+        logging.warning("MET returned 203 Non-Authoritative Information; using response")
+    payload = response.json()
+    fetched = now
+    expiry = fetched + timedelta(seconds=float(ttl_seconds))
+    header_expires = _parse_http_date(response.headers.get("Expires"))
+    if header_expires is not None:
+        expiry = min(expiry, header_expires)
+    _safe_write_cache(
+        path,
+        {
+            "request_url": url,
+            "fetched_at": _http_date(fetched),
+            "expires_at": _http_date(expiry),
+            "last_modified": response.headers.get("Last-Modified"),
+            "payload": payload,
+        },
+    )
+    return payload, url
+
+
+def fetch_forecast(
+    latitude: float, longitude: float, **kwargs: Any
+) -> tuple[dict[str, Any], str]:
+    """Fetch the MET forecast, using the on-disk cache by default."""
+    return fetch_forecast_cached(latitude, longitude, **kwargs)
 
 
 def load_history() -> dict[str, Any]:
@@ -286,7 +479,12 @@ def main() -> int:
             append_jsonl(VISITS_LOG, visit_log_entry(cfg, near, now))
             visit_entries = read_jsonl(VISITS_LOG)
             combined = combined_history(history, visit_entries)
-        forecast_payload, met_url = fetch_forecast(cfg.latitude, cfg.longitude)
+        forecast_payload, met_url = fetch_forecast_cached(
+            cfg.latitude,
+            cfg.longitude,
+            cache_file=cfg.met_cache_file,
+            ttl_seconds=cfg.met_cache_ttl_seconds,
+        )
         hours = forecast_hours(
             forecast_payload["properties"]["timeseries"], now, 12
         )

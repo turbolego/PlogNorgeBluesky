@@ -23,3 +23,4 @@ env/
 
 # Bot scratch output
 *.log
+.cache/

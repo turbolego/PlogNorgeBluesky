@@ -60,3 +60,9 @@ backfill_days = 10
 # All log times are UTC (Open-Meteo is queried with timezone=UTC).
 timezone = "UTC"
 variables = ["precipitation", "snowfall", "snow_depth"]
+
+[weather]
+# MET Locationforecast disk cache. Local and gitignored; not committed.
+# Freshness is min(Expires from MET, fetched_at + cache_ttl_seconds).
+cache_file = ".cache/met_forecast.json"
+cache_ttl_seconds = 1800
