@@ -108,6 +108,15 @@ Use a different file with `--config path/to/file.toml` or the
    baseline). A new plow visit that refreshes `LatestVisitTime` but leaves the
    segment in the same colour bucket does not post. The map is still
    rendered and committed every run.
+   State files written by the older timestamp-only version (v1) store raw
+   `LatestVisitTime` values. When one is found, the bot renders those
+   timestamps as colours at the state's `updated_at` and compares that with
+   the current colours: a real transition (e.g. segments ageing from green to
+   red while the bot was idle) posts, while an unchanged baseline migrates to
+   v2 silently. If the v1 timestamps or `updated_at` are missing or
+   unreadable, the bot posts rather than risk skipping a change. The state is
+   only advanced after a post lands, so a failed post is retried by the next
+   run.
 
 ## Example post
 
