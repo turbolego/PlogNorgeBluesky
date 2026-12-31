@@ -32,10 +32,16 @@ jobs:
           pip install "requests>=2.32" "python-dotenv>=1.0"
 
       - name: Compile-check prediction code
-        run: python -m py_compile prediction.py prediction_model.py prediction_render.py
+        run: python -m py_compile prediction.py prediction_model.py prediction_render.py tools/log_past_precipitation.py
 
       - name: Run tests
         run: python -m unittest discover -s tests -v
+
+      - name: Log past precipitation (non-blocking)
+        continue-on-error: true
+        # Runs before prediction.py so the log covers the 6 h before a 12:17
+        # prediction. A logger failure must not block the forecast page.
+        run: python tools/log_past_precipitation.py
 
       - name: Build prediction page
         run: python prediction.py
@@ -44,7 +50,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add prediction.html data/prediction.json data/plow_history.json data/visits.jsonl data/forecast_log.jsonl data/predictions.jsonl data/scores.json
+          git add prediction.html data/prediction.json data/plow_history.json data/visits.jsonl data/forecast_log.jsonl data/predictions.jsonl data/scores.json data/precipitation_log.jsonl
           if git diff --cached --quiet; then
             echo "No prediction changes to commit."
             exit 0

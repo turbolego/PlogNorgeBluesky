@@ -6,7 +6,10 @@ covers recent hours and the current forecast. Older hours come from the
 Historical Weather API, which has a few-day lag and is used for backfill.
 
 Both endpoints return numerical weather model data, not station measurements.
-All times are converted to and stored as UTC.
+All times are converted to and stored as UTC. The log is append-only: a changed
+value gets a new line carrying its own fetched_at, while unchanged hours and
+older fetches are skipped. Forecast hours labelled after the fetch time are
+dropped, so a run never stores data that had not been observed yet.
 
 Open-Meteo's free tier is non-commercial and requires attribution to
 Open-Meteo.com (CC BY 4.0). No API key is needed.
@@ -41,10 +44,6 @@ UTC_ALIASES = {"UTC", "GMT", "ETC/UTC", "UNIVERSAL", "Z"}
 def _load_config() -> dict[str, Any]:
     with CONFIG.open("rb") as handle:
         return tomllib.load(handle)
-
-
-def _iso_now() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _canonical_utc(
@@ -120,20 +119,34 @@ def _parse_payload(
     payload: Mapping[str, Any],
     source: str,
     variables: Iterable[str] = DEFAULT_VARIABLES,
+    *,
+    fetched_at: datetime | None = None,
+    drop_future: bool = False,
 ) -> list[dict[str, Any]]:
-    """Convert an Open-Meteo hourly payload into UTC model-data records."""
+    """Convert an Open-Meteo hourly payload into UTC model-data records.
+
+    ``drop_future`` discards hours labelled after ``fetched_at`` so a forecast
+    run never stores data that had not been observed yet.
+    """
     hourly = payload.get("hourly") or {}
     times = hourly.get("time") or []
     variables = list(variables)
     timezone_name = payload.get("timezone") or DEFAULT_TIMEZONE
     utc_offset_seconds = int(payload.get("utc_offset_seconds") or 0)
+    if fetched_at is None:
+        fetched_at = datetime.now(timezone.utc)
+    fetched_at = fetched_at.astimezone(timezone.utc)
+    fetched_iso = fetched_at.isoformat().replace("+00:00", "Z")
     entries: list[dict[str, Any]] = []
     for index, timestamp in enumerate(times):
+        hour = _canonical_utc(timestamp, timezone_name, utc_offset_seconds)
+        if drop_future and datetime.fromisoformat(hour.replace("Z", "+00:00")) > fetched_at:
+            continue
         entry: dict[str, Any] = {
             "source": source,
             "data_type": "model",
-            "time": _canonical_utc(timestamp, timezone_name, utc_offset_seconds),
-            "fetched_at": _iso_now(),
+            "time": hour,
+            "fetched_at": fetched_iso,
             "attribution": ATTRIBUTION,
         }
         for variable in variables:
@@ -148,64 +161,120 @@ def _parse_payload(
 def _parse_forecast(
     payload: Mapping[str, Any],
     variables: Iterable[str] = DEFAULT_VARIABLES,
+    *,
+    fetched_at: datetime,
 ) -> list[dict[str, Any]]:
-    return _parse_payload(payload, "open-meteo-forecast", variables)
+    """Parse forecast hours, dropping anything labelled after ``fetched_at``."""
+    return _parse_payload(
+        payload,
+        "open-meteo-forecast",
+        variables,
+        fetched_at=fetched_at,
+        drop_future=True,
+    )
 
 
 def _parse_archive(
     payload: Mapping[str, Any],
     variables: Iterable[str] = DEFAULT_VARIABLES,
+    *,
+    fetched_at: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    return _parse_payload(payload, "open-meteo-archive", variables)
+    return _parse_payload(
+        payload,
+        "open-meteo-archive",
+        variables,
+        fetched_at=fetched_at,
+        drop_future=False,
+    )
+
+
+_METADATA_KEYS = frozenset({"source", "data_type", "time", "fetched_at", "attribution"})
+
+
+def _record_signature(record: Mapping[str, Any]) -> str:
+    return json.dumps(record, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _values(record: Mapping[str, Any]) -> tuple[tuple[str, Any], ...]:
+    """The stored variables, excluding metadata, for change detection."""
+    return tuple(
+        (key, record[key]) for key in sorted(record) if key not in _METADATA_KEYS
+    )
+
+
+def _latest_revision(records: Iterable[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    latest = None
+    latest_fetched = None
+    for record in records:
+        fetched = _fetched_at(record)
+        if latest is None or (
+            fetched is not None and (latest_fetched is None or fetched >= latest_fetched)
+        ):
+            latest = record
+            latest_fetched = fetched
+    return latest
 
 
 def append_entries(entries: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Upsert records by UTC hour; a newer fetch replaces an older one.
+    """Append a new revision for every hour whose value changed.
 
-    Returns the records written (new or replaced). The file is rewritten with
-    one record per hour, sorted by time, so a re-run cannot duplicate an hour.
+    The log is append-only: a new line is written for a changed hour and the
+    older line, with its original ``fetched_at``, stays in place. Hours whose
+    values are unchanged and records older than the newest stored revision are
+    skipped, so a re-run or a replayed fetch writes nothing. Returns the records
+    appended.
     """
-    by_hour: dict[str, dict[str, Any]] = {}
+    by_hour: dict[str, list[dict[str, Any]]] = {}
+    seen: set[str] = set()
     for entry in _read_log():
         key = _hour_key(entry)
-        if key is not None:
-            by_hour[key] = dict(entry)
-    changed_keys: set[str] = set()
+        if key is None:
+            continue
+        record = dict(entry)
+        record["time"] = key
+        signature = _record_signature(record)
+        if signature in seen:
+            # Exact duplicate line (e.g. from a union merge); keep one.
+            continue
+        seen.add(signature)
+        by_hour.setdefault(key, []).append(record)
+
+    appended: list[dict[str, Any]] = []
     for entry in entries:
         record = dict(entry)
         key = _hour_key(record)
         if key is None:
             continue
         record["time"] = key
-        existing = by_hour.get(key)
-        if existing is not None:
-            old_fetched = _fetched_at(existing)
-            new_fetched = _fetched_at(record)
-            if (
-                old_fetched is not None
-                and new_fetched is not None
-                and new_fetched <= old_fetched
-            ):
+        signature = _record_signature(record)
+        if signature in seen:
+            continue
+        revisions = by_hour.get(key, [])
+        latest = _latest_revision(revisions)
+        new_fetched = _fetched_at(record)
+        if new_fetched is None:
+            continue
+        if latest is not None:
+            latest_fetched = _fetched_at(latest)
+            if latest_fetched is not None and new_fetched <= latest_fetched:
+                # Replayed or older fetch; never rewrite history.
                 continue
-        by_hour[key] = record
-        changed_keys.add(key)
-    if not changed_keys:
+            if _values(record) == _values(latest):
+                # Same observation under a new fetch time: no new revision.
+                continue
+        revisions.append(record)
+        by_hour[key] = revisions
+        seen.add(signature)
+        appended.append(record)
+
+    if not appended:
         return []
-    ordered = sorted(
-        by_hour.values(),
-        key=lambda item: (_hour_key(item) or "", str(item.get("fetched_at") or "")),
-    )
     LOG.parent.mkdir(parents=True, exist_ok=True)
-    temporary = LOG.with_suffix(LOG.suffix + ".tmp")
-    temporary.write_text(
-        "".join(
-            json.dumps(record, separators=(",", ":"), sort_keys=True) + "\n"
-            for record in ordered
-        ),
-        encoding="utf-8",
-    )
-    temporary.replace(LOG)
-    return [by_hour[key] for key in sorted(changed_keys)]
+    with LOG.open("a", encoding="utf-8") as handle:
+        for record in appended:
+            handle.write(json.dumps(record, separators=(",", ":"), sort_keys=True) + "\n")
+    return appended
 
 
 def _plan_windows(
@@ -261,7 +330,7 @@ def _int_config(section: Mapping[str, Any], key: str, default: int) -> int:
     return default if value is None else int(value)
 
 
-def main() -> int:
+def main(now: datetime | None = None) -> int:
     config = _load_config()
     past = config.get("past_precipitation") or {}
     variables = list(past.get("variables") or DEFAULT_VARIABLES)
@@ -272,23 +341,25 @@ def main() -> int:
     if "latitude" not in location or "longitude" not in location:
         print("config.toml [location] latitude/longitude missing; skipping.")
         return 0
-    now = datetime.now(timezone.utc)
+    run_now = now or datetime.now(timezone.utc)
     past_days, archive_start, archive_end = _plan_windows(
-        now, recent_hours, backfill_days
+        run_now, recent_hours, backfill_days
     )
     forecast = _fetch_forecast(location, variables, past_days, timezone_name)
     forecast.raise_for_status()
-    entries = _parse_forecast(forecast.json(), variables)
+    forecast_fetched = run_now if now is not None else datetime.now(timezone.utc)
+    entries = _parse_forecast(forecast.json(), variables, fetched_at=forecast_fetched)
     if backfill_days > 0 and archive_end >= archive_start:
         archive = _fetch_archive(location, variables, archive_start, archive_end, timezone_name)
         archive.raise_for_status()
-        entries.extend(_parse_archive(archive.json(), variables))
+        archive_fetched = run_now if now is not None else datetime.now(timezone.utc)
+        entries.extend(_parse_archive(archive.json(), variables, fetched_at=archive_fetched))
     written = append_entries(entries)
     print(
-        f"Open-Meteo: wrote/replaced {len(written)} hourly record(s) "
+        f"Open-Meteo: appended {len(written)} new revision(s) "
         f"for the last {recent_hours}h (forecast, past_days={past_days}) "
         f"plus {backfill_days} days of archive backfill "
-        f"({archive_start}..{archive_end}), all in UTC."
+        f"({archive_start}..{archive_end}), all in UTC; unchanged hours skipped."
     )
     print(f"Data: {ATTRIBUTION}")
     return 0

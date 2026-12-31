@@ -196,14 +196,13 @@ GitHub Actions has three scheduled workflows:
   several times a day in November–March and daily in spring/autumn, and commits
   the updated map image and state to `main`.
 - [`prediction.yml`](.github/workflows/prediction.yml) runs every 12 hours
-  (00:17 and 12:17 UTC), rebuilds `prediction.html` / `data/prediction.json`,
-  appends the current PlogNorge snapshot to `data/plow_history.json`, and
-  commits those files to `main` (triggering a Pages rebuild). It installs only
-  `requests` + `python-dotenv`, skips the full test suite, and has a 10-minute
-  timeout; a typical run is well under a minute.
-- [`precipitation-log.yml`](.github/workflows/precipitation-log.yml) runs daily
-  at 03:17 UTC and appends past precipitation/snow to
-  `data/precipitation_log.jsonl` (see below).
+  (00:17 and 12:17 UTC), appends past precipitation/snow to
+  `data/precipitation_log.jsonl` before building the prediction (so the log
+  covers the 6 h before a 12:17 forecast), rebuilds `prediction.html` /
+  `data/prediction.json`, appends the current PlogNorge snapshot to
+  `data/plow_history.json`, and commits those files to `main` (triggering a
+  Pages rebuild). It installs only `requests` + `python-dotenv`, runs the unit
+  tests, and has a 10-minute timeout; a typical run is well under a minute.
 
 ### Past precipitation log (Open-Meteo)
 
@@ -213,12 +212,16 @@ every record. Recent hours (`recent_hours`, default 72) come from the
 using `past_days`; older hours (`backfill_days`, default 10) come from the
 [Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api),
 which has a few-day lag. Both are numerical weather **model data, not station
-measurements**. A record for an hour already logged is replaced when the newer
-response has a newer `fetched_at`, so re-running never duplicates an hour.
-All times are UTC (`timezone = "UTC"`); a Europe/Oslo response is converted
-before it is stored. `data/precipitation_log.jsonl` is `merge=union` in
-`.gitattributes` and the workflow rebases before pushing, so the bot and
-prediction streams can append concurrently.
+measurements**. The log is append-only: a changed value gets a new line for its
+UTC hour carrying that fetch's `fetched_at`, and the previous line is kept, so
+every revision stays traceable. Hours whose values are unchanged, and records
+older than the newest revision already stored, are skipped, so a re-run writes
+nothing. The forecast API also returns future hours; anything labelled after
+the fetch time is dropped before it is stored, so the log only contains past
+observations. All times are UTC (`timezone = "UTC"`); a Europe/Oslo response is
+converted before it is stored. `data/precipitation_log.jsonl` is `merge=union`
+in `.gitattributes`, and `prediction.yml` rebases before pushing, so manual
+concurrent appends are preserved.
 
 `[past_precipitation]` in `config.toml`:
 
