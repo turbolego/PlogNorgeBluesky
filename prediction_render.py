@@ -291,6 +291,86 @@ def render_html(payload: Mapping[str, Any]) -> str:
     completeness = str(prediction.get("data_completeness") or "ok")
     unknown_hours = int(prediction.get("unknown_hours") or 0)
 
+    validation = payload.get("validation") or {}
+    validation_status = str(validation.get("status") or "insufficient_data")
+    validation_label = {
+        "validated": "Validated",
+        "experimental": "Experimental",
+        "insufficient_data": "Experimental",
+    }.get(validation_status, "Experimental")
+    validation_class = "good" if validation_status == "validated" else "warn"
+    scored = int(validation.get("scored") or 0)
+    pending = int(validation.get("pending") or 0)
+    min_samples = int(validation.get("min_samples") or 20)
+    brier_weather = validation.get("brier_weather")
+    brier_baseline = validation.get("brier_baseline")
+    beats = validation.get("beats_baseline")
+    brier_weather_text = f"{float(brier_weather):.4f}" if brier_weather is not None else "—"
+    brier_baseline_text = f"{float(brier_baseline):.4f}" if brier_baseline is not None else "—"
+    beats_text = "Yes" if beats is True else "No" if beats is False else "—"
+    span_days = float(validation.get("span_days") or 0.0)
+    brier_difference = validation.get("brier_difference")
+    bootstrap_ci = validation.get("bootstrap_ci") or [None, None]
+    full_season = bool(validation.get("full_season"))
+    ci_excludes_zero = validation.get("ci_excludes_zero")
+    min_validation_days = int(validation.get("min_validation_days") or 150)
+    windows_by_month = validation.get("windows_by_month") or {}
+    min_windows_per_month = int(validation.get("min_windows_per_month") or 5)
+    monthly_bits = []
+    for month, name in ((11, "Nov"), (12, "Dec"), (1, "Jan"), (2, "Feb"), (3, "Mar")):
+        count = windows_by_month.get(str(month), windows_by_month.get(month, 0))
+        monthly_bits.append(f"{name} {count}")
+    monthly_text = " · ".join(monthly_bits)
+    diff_text = (
+        f"{float(brier_difference):+.4f}" if brier_difference is not None else "—"
+    )
+    if (
+        isinstance(bootstrap_ci, (list, tuple))
+        and len(bootstrap_ci) == 2
+        and bootstrap_ci[0] is not None
+        and bootstrap_ci[1] is not None
+    ):
+        ci_text = f"[{float(bootstrap_ci[0]):.4f}, {float(bootstrap_ci[1]):.4f}]"
+    else:
+        ci_text = "—"
+    full_text = "Yes" if full_season else "No"
+    ci_zero_text = "Yes" if ci_excludes_zero is True else "No" if ci_excludes_zero is False else "—"
+    requirements = (
+        f"Validation requires a full season ({min_validation_days} d scored span across "
+        f"Nov-Mar with at least {min_windows_per_month} windows in each month) and a "
+        "bootstrap 95% CI for the Brier difference that excludes zero."
+    )
+    if validation_status == "validated":
+        validation_note = (
+            f"The weather model beats the constant-rate baseline on {scored} settled windows "
+            f"(Brier {brier_weather_text} vs {brier_baseline_text}); {requirements}"
+        )
+    elif validation_status == "experimental":
+        validation_note = (
+            f"The weather model has not yet met the full-season/CI bar on {scored} "
+            f"settled windows (Brier {brier_weather_text} vs {brier_baseline_text}). "
+            f"{requirements}"
+        )
+    else:
+        validation_note = (
+            f"No settled prediction outcomes yet ({scored} scored, {pending} pending); "
+            f"predictions are logged and scored when their window ends. {requirements}"
+        )
+    data_source = payload.get("data_source") or {}
+    data_age = data_source.get("last_visit_age_hours")
+    data_host = str(data_source.get("base_url", "")).split("://", 1)[-1].split("/", 1)[0]
+    data_warning = ""
+    if data_age is not None and float(data_age) > 24:
+        data_warning += (
+            " The last PlogNorge visit is more than 24 h old; if snow is forecast, "
+            "confirm the feed is updating before trusting the base rate."
+        )
+    if "qa" in data_host.lower():
+        data_warning += " The configured PlogNorge host contains 'qa' — verify it is the production feed."
+    data_fetched = _day_time(str(data_source.get("fetched_at")), tz) if data_source.get("fetched_at") else "—"
+    data_last = _day_time(str(data_source.get("last_visit")), tz) if data_source.get("last_visit") else "—"
+    data_age_text = f"{float(data_age):.1f} h ago" if data_age is not None else "—"
+
     reasons = "".join(f"<li>{_esc(reason)}</li>" for reason in prediction.get("reasons") or [])
 
     rows = []
@@ -306,6 +386,7 @@ def render_html(payload: Mapping[str, Any]) -> str:
             f"<td>{_num(hour.get('precip_mm_h'), 2, ' mm')}</td>"
             f"<td>{_num(hour.get('temp_c'), 1, ' °C')}</td>"
             f"<td>{_score_bar(hour.get('score'))}</td>"
+            f"<td>{float(hour.get('weight', 1.0)):.2f}</td>"
             "</tr>"
         )
 
@@ -448,6 +529,13 @@ def render_html(payload: Mapping[str, Any]) -> str:
     background: var(--blue-light); border-radius: 6px; font-size: .9rem;
   }}
   .warn {{ color: var(--warn); }}
+  .banner {{
+    padding: 12px 16px; border-radius: 12px; margin: 0 0 16px;
+    border: 1px solid; font-size: .95rem;
+  }}
+  .banner.good {{ background: color-mix(in srgb, var(--good) 16%, transparent); border-color: var(--good); color: var(--ink); }}
+  .banner.warn {{ background: color-mix(in srgb, var(--warn) 18%, transparent); border-color: var(--warn); color: var(--ink); }}
+  .banner.info {{ background: color-mix(in srgb, var(--blue) 14%, transparent); border-color: var(--blue); color: var(--ink); }}
   .footer {{
     color: var(--muted); font-size: .82rem; margin-top: 24px;
     border-top: 1px solid var(--line); padding-top: 14px;
@@ -463,6 +551,14 @@ def render_html(payload: Mapping[str, Any]) -> str:
 </head>
 <body>
 <main>
+  <div class="banner {validation_class}">
+    <strong>{validation_label}.</strong> {validation_note}
+    Until the weather model beats the constant-rate baseline on a full season (Nov-Mar,
+    at least {min_windows_per_month} windows in each month) with a 95% bootstrap CI
+    excluding zero (minimum {min_samples} settled windows), treat this page as an
+    indicator of conditions, not a forecast.
+  </div>
+
   <header>
     <h1>🚜 Snowplow prediction — next 12 hours</h1>
     <p class="muted">
@@ -491,7 +587,32 @@ def render_html(payload: Mapping[str, Any]) -> str:
     <p class="muted small" style="margin-top:10px">
       The solid curve is the cumulative chance of at least one plow by each hour;
       the dashed curve is what the historical base rate would give without weather.
-      The chart shows 12 hourly buckets starting with the current hour.
+      The chart shows 12 hourly buckets starting with the current hour. The current
+      hour is weighted by the remaining fraction of that hour in the probability;
+      full hours are weighted 1.00.
+    </p>
+  </section>
+
+  <section class="card">
+    <h2>Validation</h2>
+    <dl class="kv">
+      <dt>Status</dt><dd class="{validation_class}">{validation_label}</dd>
+      <dt>Settled windows</dt><dd>{scored} scored / {pending} pending (minimum {min_samples})</dd>
+      <dt>Brier — weather</dt><dd>{brier_weather_text}</dd>
+      <dt>Brier — constant rate</dt><dd>{brier_baseline_text}</dd>
+      <dt>Brier diff (weather − base)</dt><dd>{diff_text}</dd>
+      <dt>95% bootstrap CI</dt><dd>{ci_text}</dd>
+      <dt>Scored span</dt><dd>{span_days:.0f} d / {min_validation_days} d full season</dd>
+      <dt>Windows per month (min {min_windows_per_month})</dt><dd>{monthly_text}</dd>
+      <dt>Full season / CI excludes 0</dt><dd>{full_text} / {ci_zero_text}</dd>
+      <dt>Point estimate beats baseline?</dt><dd>{beats_text}</dd>
+    </dl>
+    <p class="muted small">
+      Brier is the mean squared error of the 12-hour probability against the observed
+      outcome (0 is perfect, 0.25 is a constant 50%). The baseline is each prediction's
+      historical base rate. A point-estimate improvement is not enough: the page stays
+      experimental until the scored span is a full season and the bootstrap CI excludes
+      zero (minimum {min_samples} settled windows).
     </p>
   </section>
 
@@ -508,9 +629,9 @@ def render_html(payload: Mapping[str, Any]) -> str:
     <h2>Hourly forecast</h2>
     <table>
       <thead>
-        <tr><th>Hour (local)</th><th>MET symbol</th><th>Condition</th><th>Precip</th><th>Temp</th><th>Score</th></tr>
+        <tr><th>Hour (local)</th><th>MET symbol</th><th>Condition</th><th>Precip</th><th>Temp</th><th>Score</th><th>Wt</th></tr>
       </thead>
-      <tbody>{''.join(rows) or '<tr><td colspan="6">No forecast data.</td></tr>'}</tbody>
+      <tbody>{''.join(rows) or '<tr><td colspan="7">No forecast data.</td></tr>'}</tbody>
     </table>
     <p class="muted small">
       Precipitation is mm of water equivalent per hour; temperature is 2 m air
@@ -544,6 +665,7 @@ def render_html(payload: Mapping[str, Any]) -> str:
         <dt>Fetched (UTC)</dt><dd>{_esc(str(forecast.get('fetched_at', ''))[:19].replace('T', ' ') + 'Z')}</dd>
         <dt>Peak weather score</dt><dd><strong>{peak_score:.2f}</strong></dd>
         <dt>Snow water equivalent</dt><dd>{_num(snow_total, 1, ' mm')}</dd>
+        <dt>Forecast snow since last plow</dt><dd>{_num(prediction.get('snow_since_last_plow_mm'), 1, ' mm forecast')}</dd>
         <dt>Precip (all hours)</dt><dd>{_num(total_precip, 1, ' mm')}</dd>
         <dt>Lowest air temp</dt><dd>{_num(min_temp, 1, ' °C')}</dd>
         <dt>Data completeness</dt><dd class="{ 'warn' if completeness != 'ok' else '' }">{_esc(completeness)} ({12 - unknown_hours}/12 h with precipitation data)</dd>
@@ -556,23 +678,45 @@ def render_html(payload: Mapping[str, Any]) -> str:
   </div>
 
   <section class="card">
+    <h2>Data freshness</h2>
+    <dl class="kv">
+      <dt>PlogNorge source</dt><dd>{_esc(data_host or 'unknown')}</dd>
+      <dt>Fetched (UTC)</dt><dd>{_esc(data_fetched)}</dd>
+      <dt>Last visit</dt><dd>{_esc(data_last)} ({_esc(data_age_text)})</dd>
+      <dt>Visits returned</dt><dd>{int(data_source.get('visits_returned') or 0)}</dd>
+    </dl>
+    <p class="muted small">
+      {data_warning or 'The feed returned a recent last visit. The source host and fetch time are shown so stale or QA data is visible.'}
+    </p>
+  </section>
+
+  <section class="card">
     <h2>How the number is estimated</h2>
     <p>
       The model combines a historical base rate with a weather-driven hourly hazard.
       For each hour <em>i</em>:
     </p>
     <div class="formula">P(1+ plow within 12 h) = 1 − exp(−Σ λ<sub>i</sub>)
-λ<sub>i</sub> = μ · exp(β · S<sub>i</sub>) · f<sub>recent</sub></div>
+λ<sub>i</sub> = μ · exp(β · S<sub>i</sub>) · f<sub>recent</sub> / mean(exp(β · S<sub>history</sub>)) · w<sub>i</sub></div>
     <ul>
       <li><strong>μ (base rate)</strong> = {int(base_rate.get('events', 0))} plow events /
         {float(base_rate.get('exposure_hours') or 0):.0f} h of PlogNorge history =
         {float(base_rate.get('rate_per_hour') or 0):.5f} events/h
-        ({_pct(base_prob, 1)} per 12 h; sensitivity range {_pct(float(base_low), 1)}–{_pct(float(base_high), 1)}).</li>
+        ({_pct(base_prob, 1)} per 12 h; exact Poisson 95% sensitivity range
+        {_pct(float(base_low), 1)}–{_pct(float(base_high), 1)}; Nov–Mar winter exposure
+        when available).</li>
       <li><strong>S<sub>i</sub></strong> = hourly 0–1 snow/ice score from MET:
         precipitation amount and probability, temperature (snow vs rain vs mixed),
         and a wind hazard term.</li>
       <li><strong>β = {beta:.1f}</strong> is a prior multiplier on the weather score,
         not a fitted coefficient; it will be re-fitted once more observations exist.</li>
+      <li><strong>Weather normalization</strong> = mean(exp(β · S<sub>history</sub>)) over
+        past forecast scores. Dividing by it makes dry hours fall below the all-weather
+        base rate instead of only raising the forecast; with no score history yet the
+        divisor is 1.00.</li>
+      <li><strong>w<sub>i</sub></strong> = 1 for full hours; the current (partly elapsed)
+        hour is weighted by its remaining fraction, so the elapsed part is not counted as
+        full exposure.</li>
       <li><strong>f<sub>recent</sub></strong> = {recent_factor:.2f} (a mild downgrade after a very recent plow in dry/mild weather).</li>
       <li>Forecast data: {int(12 - unknown_hours)}/12 hours with precipitation data
         ({_esc(completeness)}). Unknown hours are filled with the mean known score
@@ -594,17 +738,27 @@ def render_html(payload: Mapping[str, Any]) -> str:
   <section class="card">
     <h2>Data and method notes</h2>
     <ul>
-      <li>History: {int(history.get('snapshots', base_rate.get('snapshots', 0)))} PlogNorge snapshots,
-        {int(base_rate.get('events', 0))} derived events, {float(base_rate.get('exposure_hours') or 0):.0f} h exposure.
+      <li>History: {int(history.get('snapshots', base_rate.get('snapshots', 0)))} PlogNorge snapshots
+        (git backfill + visits log), {int(base_rate.get('events', 0))} derived events,
+        {float(base_rate.get('exposure_hours') or 0):.0f} h exposure (Nov–Mar winter when available).
         Backfilled from the git history of <code>plowbot_state.json</code> (v1 timestamp states);
-        the current snapshot is appended by the scheduled workflow.</li>
+        bot/predictor fetches are appended to <code>data/visits.jsonl</code>.</li>
+      <li>Logs/backtest: <code>data/visits.jsonl</code> (bot/predictor fetches),
+        <code>data/forecast_log.jsonl</code> (hourly scores),
+        <code>data/predictions.jsonl</code> (12 h predictions), and
+        <code>data/scores.json</code> (Brier vs the constant-rate baseline). Each prediction
+        is scored once its window ends; until the weather model beats it on at least
+        {min_samples} settled windows the page is experimental.</li>
       <li>Current status: PlogNorge (Mobiwin/BM System) status group
         {_esc(str(payload['location'].get('status_group_id', '')))}.</li>
       <li>Weather: MET Norway Locationforecast 2.0 via api.met.no (yr.no data),
         CC BY 4.0. Request sent with a identifying User-Agent and caching/throttling
         respected by the scheduled cadence (one 12 h request).</li>
-      <li>Machine-readable output: <a href="data/prediction.json">data/prediction.json</a>;
-        history: <a href="data/plow_history.json">data/plow_history.json</a>.</li>
+      <li>Limitations: observed snow depth and past precipitation are not in the current
+        data sources, so the forecast-since-last-plow field covers only MET snow in the
+        window; precipitation is water equivalent, not snow depth. Machine-readable output:
+        <a href="data/prediction.json">data/prediction.json</a>; history:
+        <a href="data/plow_history.json">data/plow_history.json</a> (git backfill).</li>
     </ul>
   </section>
 

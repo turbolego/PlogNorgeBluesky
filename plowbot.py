@@ -31,6 +31,7 @@ import requests
 from dotenv import load_dotenv
 
 from config import Config, load_config
+from prediction_model import iso_z
 
 load_dotenv()
 
@@ -653,6 +654,13 @@ def list_groups(cfg: Config) -> int:
     return 0
 
 
+def _visit_utc(cfg, raw: str | None) -> str | None:
+    if not raw:
+        return None
+    visited = parse_visit_time(cfg, raw)
+    return iso_z(visited.astimezone(timezone.utc)) if visited else None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0].strip())
     ap.add_argument("--config", help="Path to config file (default: config.toml)")
@@ -665,6 +673,8 @@ def main() -> int:
     ap.add_argument("--force-post", action="store_true",
                     help="Post to Bluesky even if no road segment changed "
                          "(overrides [post].post_on_changes_only; for debugging)")
+    ap.add_argument("--log-visits", action="store_true",
+                    help="Append this fetch's near segments to data/visits.jsonl")
     args = ap.parse_args()
 
     try:
@@ -695,6 +705,23 @@ def main() -> int:
         logging.warning("No segments found within %g m of %s", cfg.radius_m, cfg.name)
     for s in near:
         logging.info("  seg %s  %6.1f m  %s", s["id"], s["distance_m"], status_label(s, group))
+
+    if args.log_visits and near:
+        from validation import VISITS_LOG, append_jsonl
+
+        append_jsonl(VISITS_LOG, {
+            "timestamp": iso_z(datetime.now(timezone.utc)),
+            "source": "plowbot",
+            "group_id": cfg.status_group_id,
+            "segments": {
+                str(s["id"]): {
+                    "last_visit": _visit_utc(cfg, s.get("last_visit_raw")),
+                    "color": s.get("color"),
+                    "distance_m": s.get("distance_m"),
+                }
+                for s in near
+            },
+        })
 
     text = build_post_text(cfg, near, group)
 

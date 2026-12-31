@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config import load_config  # noqa: E402
+from prediction_model import derive_events, iso_z  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 HISTORY = REPO / "data" / "plow_history.json"
@@ -39,10 +40,6 @@ def parse_local(raw: str, tz: ZoneInfo) -> datetime:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=tz)
     return dt.astimezone(timezone.utc)
-
-
-def iso_z(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def main() -> int:
@@ -103,27 +100,7 @@ def main() -> int:
     snapshots = [deduped[key] for key in sorted(deduped)]
 
     # Derive the plow events used for the historical base rate.
-    events: list[dict] = []
-    previous: dict[str, datetime] | None = None
-    for snap in snapshots:
-        current = {
-            seg_id: datetime.fromisoformat(value)
-            for seg_id, value in snap["last_visit"].items()
-        }
-        if previous is not None:
-            increased = [
-                seg_id
-                for seg_id, visited in current.items()
-                if seg_id in previous and visited > previous[seg_id]
-            ]
-            if increased:
-                events.append(
-                    {
-                        "timestamp": iso_z(max(current[seg_id] for seg_id in increased)),
-                        "segment_ids": sorted(increased),
-                    }
-                )
-        previous = current
+    events = derive_events(snapshots)
 
     first_baseline = max(
         datetime.fromisoformat(value)

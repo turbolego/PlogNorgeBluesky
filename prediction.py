@@ -39,6 +39,16 @@ from prediction_model import (
     predict,
 )
 from prediction_render import render_html
+from validation import (
+    FORECAST_LOG,
+    PREDICTIONS_LOG,
+    VISITS_LOG,
+    append_jsonl,
+    combined_history,
+    compute_scores,
+    read_jsonl,
+    write_scores,
+)
 
 REPO = Path(__file__).resolve().parent
 HISTORY = REPO / "data" / "plow_history.json"
@@ -46,10 +56,6 @@ PAGE = REPO / "prediction.html"
 PREDICTION_JSON = REPO / "data" / "prediction.json"
 MET_UA = "PlogNorgeBluesky/1.1 (+https://github.com/turbolego/PlogNorgeBluesky)"
 MET_URL = "https://api.met.no/weatherapi/locationforecast/2.0/complete"
-
-
-def iso_z(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def fetch_forecast(latitude: float, longitude: float) -> tuple[dict[str, Any], str]:
@@ -92,17 +98,23 @@ def load_history() -> dict[str, Any]:
         raise RuntimeError(f"Cannot read {HISTORY}: {exc}") from exc
 
 
-def current_snapshot(cfg, near: list[dict]) -> dict[str, Any]:
+def _last_visit_utc(cfg, raw: str | None) -> str | None:
+    if not raw:
+        return None
+    visited = plowbot.parse_visit_time(cfg, raw)
+    return iso_z(visited.astimezone(timezone.utc)) if visited else None
+
+
+def current_snapshot(cfg, near: list[dict], now: datetime | None = None) -> dict[str, Any]:
     """Build a history snapshot from the live PlogNorge segments."""
-    now = datetime.now(timezone.utc)
+    now = now or datetime.now(timezone.utc)
     last_visit: dict[str, str] = {}
     colors: dict[str, str] = {}
     for segment in near:
         ident = str(segment["id"])
-        raw = segment.get("last_visit_raw")
-        visited = plowbot.parse_visit_time(cfg, raw) if raw else None
+        visited = _last_visit_utc(cfg, segment.get("last_visit_raw"))
         if visited is not None:
-            last_visit[ident] = iso_z(visited.astimezone(timezone.utc))
+            last_visit[ident] = visited
         if segment.get("color"):
             colors[ident] = str(segment["color"])
     return {
@@ -113,8 +125,29 @@ def current_snapshot(cfg, near: list[dict]) -> dict[str, Any]:
     }
 
 
+def visit_log_entry(cfg, near: list[dict], now: datetime) -> dict[str, Any]:
+    """Build the live snapshot for data/visits.jsonl in the bot/predictor log format."""
+    return {
+        "timestamp": iso_z(now),
+        "source": "prediction",
+        "group_id": cfg.status_group_id,
+        "segments": {
+            str(segment["id"]): {
+                "last_visit": _last_visit_utc(cfg, segment.get("last_visit_raw")),
+                "color": segment.get("color"),
+                "distance_m": segment.get("distance_m"),
+            }
+            for segment in near
+        },
+    }
+
+
 def append_snapshot(history: dict[str, Any], snapshot: dict[str, str], now: datetime) -> bool:
-    """Append or replace the latest snapshot; return True if it changed."""
+    """Append or replace the latest snapshot in an in-memory history; return True if changed.
+
+    Used by tests/backfills; the scheduled prediction writes observations to
+    data/visits.jsonl instead of rewriting data/plow_history.json.
+    """
     snapshots = history.setdefault("snapshots", [])
     if snapshots:
         last = parse_iso(snapshots[-1]["timestamp"])
@@ -242,12 +275,17 @@ def main() -> int:
     now = datetime.now(timezone.utc)
     try:
         history = load_history()
+        visit_entries = read_jsonl(VISITS_LOG)
+        combined = combined_history(history, visit_entries)
         group, all_segments = plowbot.get_plognorge_data(cfg)
         near = plowbot.segments_near_target(cfg, all_segments)
         if not near:
             raise RuntimeError("no PlogNorge segments within the configured radius")
-        snapshot = current_snapshot(cfg, near)
-        changed = append_snapshot(history, snapshot, now)
+        snapshot = current_snapshot(cfg, near, now)
+        if not args.dry_run:
+            append_jsonl(VISITS_LOG, visit_log_entry(cfg, near, now))
+            visit_entries = read_jsonl(VISITS_LOG)
+            combined = combined_history(history, visit_entries)
         forecast_payload, met_url = fetch_forecast(cfg.latitude, cfg.longitude)
         hours = forecast_hours(
             forecast_payload["properties"]["timeseries"], now, 12
@@ -256,23 +294,72 @@ def main() -> int:
             parse_iso(value) for value in snapshot["last_visit"].values()
         ) if snapshot["last_visit"] else None
         age_hours = (now - last_plow).total_seconds() / 3600 if last_plow else None
+        weather_history = read_jsonl(FORECAST_LOG)
+        snow_since = (
+            sum(
+                float(hour.get("snow_mm_h") or 0.0)
+                for hour in hours
+                if hour.get("snow_mm_h") is not None
+                and last_plow is not None
+                and parse_iso(hour["time"]) > last_plow
+            )
+            if last_plow is not None
+            else None
+        )
         prediction = predict(
-            history["snapshots"],
+            combined,
             hours,
             now,
             hours_since_last_plow=age_hours,
+            weather_history_entries=weather_history,
+            snow_since_last_plow_mm=snow_since,
         )
-        payload = build_payload(
-            cfg,
-            now=now,
-            history=history,
-            met_url=met_url,
-            near=near,
-            hours=hours,
-            prediction=prediction,
-        )
-        html_page = render_html(payload)
+        window_start = iso_z(now)
+        window_end = (now + timedelta(hours=12)).isoformat().replace("+00:00", "Z")
+        forecast_entry = {
+            "generated_at": iso_z(now),
+            "hours": [
+                {
+                    "time": hour["time"],
+                    "score": hour.get("score"),
+                    "weight": hour.get("weight", 1.0),
+                    "unknown": bool(hour.get("unknown")),
+                }
+                for hour in hours
+            ],
+        }
+        prediction_entry = {
+            "generated_at": iso_z(now),
+            "window_start": window_start,
+            "window_end": window_end,
+            "probability_12h": prediction["probability_12h"],
+            "base_rate": prediction["base_rate"]["probability_12h"],
+            "weather_normalization": prediction.get("weather_normalization"),
+            "data_completeness": prediction["data_completeness"],
+            "model": "weather-v1",
+        }
         if args.dry_run:
+            scores = compute_scores(
+                read_jsonl(PREDICTIONS_LOG) + [prediction_entry],
+                read_jsonl(VISITS_LOG) + [visit_log_entry(cfg, near, now)],
+            )
+            payload = build_payload(
+                cfg,
+                now=now,
+                history={"snapshots": combined, "backfill": history.get("backfill", {})},
+                met_url=met_url,
+                near=near,
+                hours=hours,
+                prediction=prediction,
+            )
+            payload["data_source"] = {
+                "base_url": cfg.base_url,
+                "fetched_at": iso_z(now),
+                "last_visit": iso_z(last_plow) if last_plow else None,
+                "last_visit_age_hours": round(age_hours, 2) if age_hours is not None else None,
+                "visits_returned": len(all_segments),
+            }
+            payload["validation"] = scores
             print("Dry run: prediction rendered in memory; files not written")
             print(
                 json.dumps(
@@ -281,31 +368,51 @@ def main() -> int:
                         "base_rate": prediction["base_rate"],
                         "max_score": prediction["max_score"],
                         "data_completeness": prediction["data_completeness"],
+                        "weather_normalization": prediction.get("weather_normalization"),
+                        "validation_status": scores["status"],
                         "history_snapshot": snapshot["timestamp"],
                     },
                     indent=2,
                 )
             )
-            if changed:
-                logging.info("Dry run: current snapshot would be appended")
             return 0
-        HISTORY.parent.mkdir(parents=True, exist_ok=True)
-        HISTORY.write_text(
-            json.dumps(history, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-            encoding="utf-8",
+        append_jsonl(FORECAST_LOG, forecast_entry)
+        append_jsonl(PREDICTIONS_LOG, prediction_entry)
+        scores = compute_scores(read_jsonl(PREDICTIONS_LOG), read_jsonl(VISITS_LOG))
+        write_scores(scores)
+        payload = build_payload(
+            cfg,
+            now=now,
+            history={"snapshots": combined, "backfill": history.get("backfill", {})},
+            met_url=met_url,
+            near=near,
+            hours=hours,
+            prediction=prediction,
         )
+        payload["data_source"] = {
+            "base_url": cfg.base_url,
+            "fetched_at": iso_z(now),
+            "last_visit": iso_z(last_plow) if last_plow else None,
+            "last_visit_age_hours": round(age_hours, 2) if age_hours is not None else None,
+            "visits_returned": len(all_segments),
+        }
+        payload["validation"] = scores
+        if isinstance(payload.get("history"), dict):
+            payload["history"]["source"] = "git backfill + visits log"
+            payload["history"]["visits_log_snapshots"] = len(visit_entries)
+        html_page = render_html(payload)
         PREDICTION_JSON.write_text(
             json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
         PAGE.write_text(html_page, encoding="utf-8")
         logging.info(
-            "Wrote %s, %s and %s (P(1+ plow/12h)=%.2f%%, base=%.2f%%)",
+            "Wrote %s and %s (P(1+ plow/12h)=%.2f%%, base=%.2f%%, validation=%s)",
             PAGE.relative_to(REPO),
             PREDICTION_JSON.relative_to(REPO),
-            HISTORY.relative_to(REPO),
             prediction["probability_12h"] * 100,
             prediction["base_rate"]["probability_12h"] * 100,
+            scores["status"],
         )
         return 0
     except Exception as exc:  # noqa: BLE001 - fail the workflow without overwriting the page

@@ -1,0 +1,25 @@
+{
+  "status": "insufficient_data",
+  "scored": 0,
+  "pending": 0,
+  "min_samples": 20,
+  "brier_weather": null,
+  "brier_baseline": null,
+  "beats_baseline": null,
+  "note": "No settled prediction outcomes yet; validation needs a full season and a bootstrap CI excluding zero.",
+  "brier_difference": null,
+  "bootstrap_ci": null,
+  "ci_excludes_zero": null,
+  "span_days": 0.0,
+  "full_season": false,
+  "min_validation_days": 150,
+  "bootstrap_iterations": 1000,
+  "min_windows_per_month": 5,
+  "windows_by_month": {
+    "11": 0,
+    "12": 0,
+    "1": 0,
+    "2": 0,
+    "3": 0
+  }
+}
