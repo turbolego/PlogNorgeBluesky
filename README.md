@@ -108,7 +108,7 @@ during active winter operations).
 | | `attribution` | OSM/OpenTopoMap | Attribution text drawn on the map |
 | | `font` | auto-detect | Path to a `.ttf` font |
 | `weather` | `cache_file` | `.cache/met_forecast.json` | MET response cache path (local, gitignored) |
-| | `cache_ttl_seconds` | `1800` | Max cache age; freshness is min(Expires, fetched_at + TTL) |
+| | `cache_ttl_seconds` | `1800` | Fallback TTL when the response has no `Expires`; `Expires` wins |
 
 Use a different file with `--config path/to/file.toml` or the
 `PLOWBOT_CONFIG` environment variable.
@@ -122,8 +122,9 @@ stores `request_url`, `fetched_at`, `expires_at`, `last_modified` and
 
 - The request URL uses at most 4 decimal places; MET rejects finer coordinates
   for new products.
-- Freshness is `min(Expires, fetched_at + cache_ttl_seconds)`; the default TTL
-  is 1800 s (30 minutes) and MET's `Expires` is normally about 30 minutes.
+- Freshness is MET's `Expires` when the response carries one; the default TTL
+  is 1800 s (30 minutes) and is used only when the response has no `Expires`
+  header. `Expires` is never capped at the TTL.
 - When expired, the stored `Last-Modified` is sent as `If-Modified-Since`. A
   `304` reuses the cached body and refreshes the cache metadata; a `200`
   replaces it. A response without `Last-Modified` is refetched unconditionally.

@@ -69,17 +69,17 @@ class _FakeMET:
                     return
                 last_modified = outer._served["last_modified"]
                 last_modified_header = _http_date(last_modified) if last_modified else None
+                headers: dict[str, str] = {}
+                if last_modified_header:
+                    headers["Last-Modified"] = last_modified_header
+                served_expires = outer._served["expires"]
+                if served_expires is not None:
+                    headers["Expires"] = _http_date(served_expires + timedelta(hours=1))
                 if last_modified_header and self.headers.get("If-Modified-Since") == last_modified_header:
-                    headers = {
-                        "Expires": _http_date(outer._served["expires"] + timedelta(hours=1)),
-                    }
-                    if last_modified_header:
-                        headers["Last-Modified"] = last_modified_header
                     outer._send(self, {"status": 304, "body": b"", "headers": headers})
                 else:
-                    headers = {"Expires": _http_date(outer._served["expires"])}
-                    if last_modified_header:
-                        headers["Last-Modified"] = last_modified_header
+                    if served_expires is not None:
+                        headers["Expires"] = _http_date(served_expires)
                     outer._send(
                         self,
                         {
@@ -108,7 +108,7 @@ class _FakeMET:
         self,
         payload: dict[str, Any],
         *,
-        expires: datetime,
+        expires: datetime | None = None,
         last_modified: datetime | None = None,
     ) -> None:
         with self._lock:
@@ -121,6 +121,13 @@ class _FakeMET:
     def script(self, responses: list[dict[str, Any]]) -> None:
         with self._lock:
             self._script.extend(responses)
+
+    def set_expires(self, expires: datetime | None) -> None:
+        """Change the Expires of the currently served response (304 tests)."""
+        with self._lock:
+            if self._served is None:
+                raise RuntimeError("no response served to modify")
+            self._served["expires"] = expires
 
     def stop(self) -> None:
         self._server.shutdown()
@@ -231,8 +238,9 @@ class METCacheTestCase(unittest.TestCase):
 
         record = json.loads(self.cache.read_text(encoding="utf-8"))
         self.assertEqual(record["fetched_at"], _http_date(now + timedelta(minutes=1)))
-        # The 304 carried a fresh Expires one hour past the served time.
-        self.assertEqual(record["expires_at"], _http_date(now + timedelta(minutes=31)))
+        # The 304 carried a fresh Expires one hour past the served time; it is
+        # used verbatim instead of being capped at the 30 minute TTL.
+        self.assertEqual(record["expires_at"], _http_date(now + timedelta(hours=2)))
         self.assertEqual(record["payload"], payload)
 
     def test_expires_shortens_cache_ttl(self):
@@ -251,21 +259,73 @@ class METCacheTestCase(unittest.TestCase):
             self.server.requests[1][1]["If-Modified-Since"], _http_date(now)
         )
 
-    def test_ttl_shortens_expires(self):
+    def test_ttl_applies_when_expires_missing(self):
         now = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
         payload = {"properties": {"timeseries": []}}
-        self.server.serve(
-            payload, expires=now + timedelta(hours=1), last_modified=now
-        )
+        self.server.serve(payload, expires=None, last_modified=now)
 
         self.fetch(now, ttl_seconds=10)
-        self._expire_cache(now + timedelta(seconds=20))
+        record = json.loads(self.cache.read_text(encoding="utf-8"))
+        self.assertEqual(record["expires_at"], _http_date(now + timedelta(seconds=10)))
+
+        # TTL elapsed and there is still no Expires: revalidate.
         self.fetch(now + timedelta(seconds=20), ttl_seconds=10)
 
         self.assertEqual(len(self.server.requests), 2)
         self.assertEqual(
             self.server.requests[1][1]["If-Modified-Since"], _http_date(now)
         )
+
+    def test_expires_beyond_ttl_is_honoured(self):
+        """Regression: a long Expires must not be capped at cache_ttl_seconds.
+
+        With min(Expires, TTL) the cache expired after 10 s even though MET
+        said it was good for two hours, forcing a revalidation long before
+        the response was allowed to expire.
+        """
+        now = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
+        payload = {"properties": {"timeseries": []}}
+        self.server.serve(
+            payload, expires=now + timedelta(hours=2), last_modified=now
+        )
+
+        self.fetch(now, ttl_seconds=10)
+        # One hour later: far past the 10 s TTL, still inside MET's Expires.
+        cached, url = self.fetch(now + timedelta(hours=1), ttl_seconds=10)
+
+        self.assertEqual(cached, payload)
+        self.assertEqual(url, f"{self.server.url}?lat=59.9637&lon=10.4679")
+        self.assertEqual(len(self.server.requests), 1)
+
+    def test_expires_is_written_verbatim_not_capped(self):
+        now = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
+        payload = {"properties": {"timeseries": []}}
+        self.server.serve(
+            payload, expires=now + timedelta(hours=2), last_modified=now
+        )
+
+        self.fetch(now, ttl_seconds=10)
+
+        record = json.loads(self.cache.read_text(encoding="utf-8"))
+        self.assertEqual(record["expires_at"], _http_date(now + timedelta(hours=2)))
+
+    def test_304_without_expires_does_not_extend_expiry(self):
+        now = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
+        payload = {"properties": {"timeseries": []}}
+        self.server.serve(
+            payload, expires=now + timedelta(hours=2), last_modified=now
+        )
+
+        self.fetch(now, ttl_seconds=10)
+        # A 304 without Expires must not reset the deadline to now + TTL.
+        self.server.set_expires(None)
+        second, _ = self.fetch(now + timedelta(hours=3), ttl_seconds=10)
+
+        self.assertEqual(second, payload)
+        self.assertEqual(len(self.server.requests), 2)
+        record = json.loads(self.cache.read_text(encoding="utf-8"))
+        self.assertEqual(record["fetched_at"], _http_date(now + timedelta(hours=3)))
+        self.assertEqual(record["expires_at"], _http_date(now + timedelta(hours=2)))
 
     def test_refetch_without_last_modified_sends_no_conditional(self):
         now = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
@@ -414,6 +474,22 @@ class RealMETFixtureTests(unittest.TestCase):
         }
         kwargs.update(overrides)
         return prediction.fetch_forecast_cached(**kwargs)
+
+    def test_long_expires_is_not_capped_by_ttl(self):
+        """Regression on a real MET response: a 2 h Expires outlives a 10 s TTL."""
+        payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        self.assertGreater(len(payload["properties"]["timeseries"]), 24)
+        now = datetime(2026, 12, 31, 15, 0, tzinfo=UTC)
+        self.server.serve(
+            payload, expires=now + timedelta(hours=2), last_modified=now
+        )
+
+        self.fetch(now, ttl_seconds=10)
+        cached, url = self.fetch(now + timedelta(hours=1), ttl_seconds=10)
+
+        self.assertEqual(cached, payload)
+        self.assertEqual(url, f"{self.server.url}?lat=59.9637&lon=10.4679")
+        self.assertEqual(len(self.server.requests), 1)
 
     def test_cached_payload_matches_fresh_response_and_probability(self):
         payload = json.loads(FIXTURE.read_text(encoding="utf-8"))

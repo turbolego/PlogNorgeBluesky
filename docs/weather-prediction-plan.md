@@ -418,7 +418,8 @@ optional in the normal post.
 - Cache tests: first fetch writes `request_url`/`fetched_at`/`expires_at`/
   `last_modified`/`payload`; hit before Expires makes no request; expired cache
   sends `If-Modified-Since` and reuses the body on 304; 429 respects
-  `Retry-After` and backs off; TTL and Expires each cap freshness; cache write
+  `Retry-After` and backs off; `Expires` from MET is authoritative and the TTL
+  is only the fallback when it is missing; cache write
   failure and corrupt cache degrade gracefully; cached vs fresh probability is
   identical using the live fixture.
 - Mocked integration test for the fetch/parse path; optional live smoke test

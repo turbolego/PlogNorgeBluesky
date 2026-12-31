@@ -134,17 +134,23 @@ def _safe_write_cache(path: Path, record: dict[str, Any]) -> None:
 
 
 def _cache_expiry(
-    record: dict[str, Any], ttl_seconds: float, now: datetime
+    record: dict[str, Any], ttl_seconds: float
 ) -> datetime | None:
-    """Effective freshness: min(Expires, fetched_at + TTL)."""
+    """Freshness deadline for a cached record.
+
+    MET's ``Expires`` is authoritative: when the response carried one, that is
+    the deadline.  ``ttl_seconds`` is only a fallback for responses without an
+    ``Expires`` header.  Never take the earlier of the two, or a long Expires
+    would be capped at the TTL and the cache would revalidate before MET
+    allowed it.
+    """
+    stored_expires = _parse_http_date(record.get("expires_at"))
+    if stored_expires is not None:
+        return stored_expires
     fetched = _parse_http_date(record.get("fetched_at"))
     if fetched is None:
         return None
-    expiry = fetched + timedelta(seconds=float(ttl_seconds))
-    stored_expires = _parse_http_date(record.get("expires_at"))
-    if stored_expires is not None:
-        expiry = min(expiry, stored_expires)
-    return expiry
+    return fetched + timedelta(seconds=float(ttl_seconds))
 
 
 def _request_forecast(
@@ -195,8 +201,9 @@ def fetch_forecast_cached(
     """Fetch the MET complete forecast, reusing a local disk cache.
 
     The cache record stores ``request_url``, ``fetched_at``, ``expires_at``,
-    ``last_modified`` and ``payload``.  Freshness is min(Expires,
-    fetched_at + ttl).  When expired, the stored Last-Modified is sent as
+    ``last_modified`` and ``payload``.  ``expires_at`` is MET's ``Expires`` when
+    the response carried one and ``fetched_at + ttl`` otherwise; the TTL never
+    caps ``Expires``.  When expired, the stored ``Last-Modified`` is sent as
     If-Modified-Since; a 304 reuses the cached body and refreshes the metadata.
     """
     now = now or datetime.now(timezone.utc)
@@ -205,7 +212,7 @@ def fetch_forecast_cached(
     record = _read_cache(path)
     if_modified_since = None
     if record is not None and record.get("request_url") == url:
-        expiry = _cache_expiry(record, ttl_seconds, now)
+        expiry = _cache_expiry(record, ttl_seconds)
         if expiry is not None and now < expiry:
             logging.info(
                 "MET forecast: cache hit (fresh until %s)", record.get("expires_at")
@@ -230,17 +237,18 @@ def fetch_forecast_cached(
         )
         expires = _parse_http_date(response.headers.get("Expires"))
         if expires is None:
+            # A 304 without Expires keeps the deadline from the 200 that
+            # populated the cache; it neither caps nor extends it.
             expires = _parse_http_date(record.get("expires_at"))
         fetched = now
-        expiry = fetched + timedelta(seconds=float(ttl_seconds))
-        if expires is not None:
-            expiry = min(expiry, expires)
+        if expires is None:
+            expires = fetched + timedelta(seconds=float(ttl_seconds))
         _safe_write_cache(
             path,
             {
                 "request_url": url,
                 "fetched_at": _http_date(fetched),
-                "expires_at": _http_date(expiry),
+                "expires_at": _http_date(expires),
                 "last_modified": last_modified,
                 "payload": payload,
             },
@@ -252,10 +260,13 @@ def fetch_forecast_cached(
         logging.warning("MET returned 203 Non-Authoritative Information; using response")
     payload = response.json()
     fetched = now
-    expiry = fetched + timedelta(seconds=float(ttl_seconds))
     header_expires = _parse_http_date(response.headers.get("Expires"))
-    if header_expires is not None:
-        expiry = min(expiry, header_expires)
+    # Expires is authoritative; the TTL is only a fallback when it is missing.
+    expiry = (
+        header_expires
+        if header_expires is not None
+        else fetched + timedelta(seconds=float(ttl_seconds))
+    )
     _safe_write_cache(
         path,
         {
