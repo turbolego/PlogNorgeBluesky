@@ -190,17 +190,53 @@ python prediction.py              # write prediction.html/data/prediction.json a
 
 ## Deployment
 
-GitHub Actions has two scheduled workflows:
+GitHub Actions has three scheduled workflows:
 
 - [`snow-plow-bot.yml`](.github/workflows/snow-plow-bot.yml) runs the bot
   several times a day in November–March and daily in spring/autumn, and commits
   the updated map image and state to `main`.
 - [`prediction.yml`](.github/workflows/prediction.yml) runs every 12 hours
-  (00:17 and 12:17 UTC), rebuilds `prediction.html` / `data/prediction.json`,
-  appends the current PlogNorge snapshot to `data/plow_history.json`, and
-  commits those files to `main` (triggering a Pages rebuild). It installs only
-  `requests` + `python-dotenv`, skips the full test suite, and has a 10-minute
-  timeout; a typical run is well under a minute.
+  (00:17 and 12:17 UTC), appends past precipitation/snow to
+  `data/precipitation_log.jsonl` before building the prediction (so the log
+  covers the 6 h before a 12:17 forecast), rebuilds `prediction.html` /
+  `data/prediction.json`, appends the current PlogNorge snapshot to
+  `data/plow_history.json`, and commits those files to `main` (triggering a
+  Pages rebuild). It installs only `requests` + `python-dotenv`, runs the unit
+  tests, and has a 10-minute timeout; a typical run is well under a minute.
+
+### Past precipitation log (Open-Meteo)
+
+The log stores one record per UTC hour, with the source and model-data flag on
+every record. Recent hours (`recent_hours`, default 72) come from the
+[Open-Meteo forecast API](https://open-meteo.com/en/docs/precipitation-accuracy)
+using `past_days`; older hours (`backfill_days`, default 10) come from the
+[Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api),
+which has a few-day lag. Both are numerical weather **model data, not station
+measurements**. The log is append-only: a changed value gets a new line for its
+UTC hour carrying that fetch's `fetched_at`, and the previous line is kept, so
+every revision stays traceable. Hours whose values are unchanged, and records
+older than the newest revision already stored, are skipped, so a re-run writes
+nothing. The forecast API also returns future hours; anything labelled after
+the fetch time is dropped before it is stored, so the log only contains past
+observations. All times are UTC (`timezone = "UTC"`); a Europe/Oslo response is
+converted before it is stored. `data/precipitation_log.jsonl` is `merge=union`
+in `.gitattributes`, and `prediction.yml` rebases before pushing, so manual
+concurrent appends are preserved.
+
+`[past_precipitation]` in `config.toml`:
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `recent_hours` | `72` | Recent hours covered by the forecast API (`past_days`, rounded up to whole days) |
+| `backfill_days` | `10` | Older days covered by the archive API |
+| `timezone` | `UTC` | Query timezone; log times are always UTC |
+| `variables` | `precipitation, snowfall, snow_depth` | Open-Meteo hourly variables to store |
+
+Open-Meteo's free tier is **non-commercial** and requires attribution to
+**Open-Meteo.com** (CC BY 4.0). The log records that attribution per entry
+and prints it on every run. No API key is needed. Run manually with
+`python tools/log_past_precipitation.py`; it exits non-zero if either API
+request fails. This PR does not run the live workflow or write live log rows.
 
 ### Live vehicle check
 
