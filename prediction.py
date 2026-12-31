@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""Build the 12-hour snowplow prediction page and append today's snapshot.
+
+Data sources
+------------
+* PlogNorge (Mobiwin/BM System) for the current segment statuses/last visits.
+* MET Norway Locationforecast 2.0 (the data service behind yr.no) for the forecast.
+
+Outputs
+-------
+* ``prediction.html`` - self-contained page for GitHub Pages.
+* ``data/prediction.json`` - machine-readable prediction.
+* ``data/plow_history.json`` - appended with the current observation.
+
+The workflow runs every 12 hours. On any data/parse failure it exits non-zero
+without overwriting the existing page, so the last good page stays online.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import requests
+
+import plowbot
+from config import load_config
+from prediction_model import (
+    derive_events,
+    forecast_hours,
+    iso_z,
+    parse_iso,
+    predict,
+)
+from prediction_render import render_html
+
+REPO = Path(__file__).resolve().parent
+HISTORY = REPO / "data" / "plow_history.json"
+PAGE = REPO / "prediction.html"
+PREDICTION_JSON = REPO / "data" / "prediction.json"
+MET_UA = "PlogNorgeBluesky/1.1 (+https://github.com/turbolego/PlogNorgeBluesky)"
+MET_URL = "https://api.met.no/weatherapi/locationforecast/2.0/complete"
+
+
+def iso_z(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def fetch_forecast(latitude: float, longitude: float) -> tuple[dict[str, Any], str]:
+    """Fetch the MET complete forecast; returns (payload, url)."""
+    url = (
+        f"{MET_URL}?lat={latitude:.4f}&lon={longitude:.4f}"
+    )
+    last_error = "unknown error"
+    for attempt in range(3):
+        try:
+            response = requests.get(
+                url,
+                headers={"User-Agent": MET_UA, "Accept": "application/json"},
+                timeout=30,
+            )
+            if response.status_code == 200:
+                return response.json(), url
+            last_error = f"HTTP {response.status_code}"
+            if response.status_code not in (429, 500, 502, 503, 504):
+                response.raise_for_status()
+        except requests.RequestException as exc:
+            last_error = str(exc)
+        if attempt < 2:
+            time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"MET forecast request failed: {last_error}")
+
+
+def load_history() -> dict[str, Any]:
+    if not HISTORY.exists():
+        logging.warning("History file %s not found; starting empty", HISTORY)
+        return {"schema": 1, "snapshots": [], "events": [], "backfill": {}}
+    try:
+        data = json.loads(HISTORY.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("history root is not an object")
+        data.setdefault("snapshots", [])
+        data.setdefault("events", [])
+        return data
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise RuntimeError(f"Cannot read {HISTORY}: {exc}") from exc
+
+
+def current_snapshot(cfg, near: list[dict]) -> dict[str, Any]:
+    """Build a history snapshot from the live PlogNorge segments."""
+    now = datetime.now(timezone.utc)
+    last_visit: dict[str, str] = {}
+    colors: dict[str, str] = {}
+    for segment in near:
+        ident = str(segment["id"])
+        raw = segment.get("last_visit_raw")
+        visited = plowbot.parse_visit_time(cfg, raw) if raw else None
+        if visited is not None:
+            last_visit[ident] = iso_z(visited.astimezone(timezone.utc))
+        if segment.get("color"):
+            colors[ident] = str(segment["color"])
+    return {
+        "timestamp": iso_z(now),
+        "source": "plognorge-api",
+        "last_visit": last_visit,
+        "colors": colors,
+    }
+
+
+def append_snapshot(history: dict[str, Any], snapshot: dict[str, str], now: datetime) -> bool:
+    """Append or replace the latest snapshot; return True if it changed."""
+    snapshots = history.setdefault("snapshots", [])
+    if snapshots:
+        last = parse_iso(snapshots[-1]["timestamp"])
+        if (now - last).total_seconds() < 3600:
+            if snapshots[-1] == snapshot:
+                return False
+            snapshots[-1] = snapshot
+        else:
+            snapshots.append(snapshot)
+    else:
+        snapshots.append(snapshot)
+    history["snapshots"] = sorted(snapshots, key=lambda item: item["timestamp"])
+    history["events"] = derive_events(history["snapshots"])
+    history["updated_at"] = iso_z(now)
+    backfill = history.setdefault("backfill", {})
+    backfill["snapshot_count"] = len(history["snapshots"])
+    backfill["event_count"] = len(history["events"])
+    return True
+
+
+def build_payload(
+    cfg,
+    *,
+    now: datetime,
+    history: dict[str, Any],
+    met_url: str,
+    near: list[dict],
+    hours: list[dict[str, Any]],
+    prediction: dict[str, Any],
+) -> dict[str, Any]:
+    last_visits = {
+        str(segment["id"]): plowbot.parse_visit_time(cfg, value).astimezone(timezone.utc)
+        for segment in near
+        if (value := segment.get("last_visit_raw"))
+        and (visited := plowbot.parse_visit_time(cfg, value))
+    }
+    last_plow = max(last_visits.values()) if last_visits else None
+    oldest_plow = min(last_visits.values()) if last_visits else None
+    age_hours = (now - last_plow).total_seconds() / 3600 if last_plow else None
+
+    colors = {
+        str(segment["id"]): str(segment.get("color") or "#ff0000")
+        for segment in near
+    }
+    color_counts: dict[str, int] = {}
+    for color in colors.values():
+        color_counts[color] = color_counts.get(color, 0) + 1
+
+    segments = []
+    for segment in near:
+        visited = None
+        raw = segment.get("last_visit_raw")
+        if raw:
+            parsed = plowbot.parse_visit_time(cfg, raw)
+            if parsed is not None:
+                visited = iso_z(parsed.astimezone(timezone.utc))
+        segments.append(
+            {
+                "id": str(segment["id"]),
+                "color": str(segment.get("color") or "#ff0000"),
+                "last_visit": visited,
+                "distance_m": segment.get("distance_m"),
+            }
+        )
+
+    return {
+        "generated_at": iso_z(now),
+        "window": {
+            "start": iso_z(now),
+            "end": iso_z(now + timedelta(hours=12)),
+            "hours": 12,
+        },
+        "location": {
+            "name": cfg.name,
+            "latitude": cfg.latitude,
+            "longitude": cfg.longitude,
+            "timezone": cfg.timezone,
+            "status_group_id": cfg.status_group_id,
+            "radius_m": cfg.radius_m,
+        },
+        "current": {
+            "count": len(near),
+            "last_plow": iso_z(last_plow) if last_plow else None,
+            "oldest_plow": iso_z(oldest_plow) if oldest_plow else None,
+            "hours_since_last_plow": age_hours,
+            "color_counts": color_counts,
+            "segments": segments,
+            "map_url": cfg.map_url(cfg.status_group_id),
+        },
+        "forecast": {
+            "source": "MET Norway Locationforecast 2.0 (yr.no data)",
+            "url": met_url,
+            "license": "CC BY 4.0",
+            "fetched_at": iso_z(now),
+            "hours": hours,
+        },
+        "history": {
+            "snapshots": len(history.get("snapshots") or []),
+            "backfill": history.get("backfill") or {},
+        },
+        "prediction": prediction,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0].strip())
+    parser.add_argument("--config", help="Path to config.toml (default: config.toml)")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Do not write the page/history; print the prediction summary",
+    )
+    args = parser.parse_args()
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s - %(levelname)s - %(message)s",
+    )
+    try:
+        cfg = load_config(args.config)
+    except (OSError, ValueError, KeyError) as exc:
+        logging.error("Invalid configuration: %s", exc)
+        return 2
+
+    now = datetime.now(timezone.utc)
+    try:
+        history = load_history()
+        group, all_segments = plowbot.get_plognorge_data(cfg)
+        near = plowbot.segments_near_target(cfg, all_segments)
+        if not near:
+            raise RuntimeError("no PlogNorge segments within the configured radius")
+        snapshot = current_snapshot(cfg, near)
+        changed = append_snapshot(history, snapshot, now)
+        forecast_payload, met_url = fetch_forecast(cfg.latitude, cfg.longitude)
+        hours = forecast_hours(
+            forecast_payload["properties"]["timeseries"], now, 12
+        )
+        last_plow = max(
+            parse_iso(value) for value in snapshot["last_visit"].values()
+        ) if snapshot["last_visit"] else None
+        age_hours = (now - last_plow).total_seconds() / 3600 if last_plow else None
+        prediction = predict(
+            history["snapshots"],
+            hours,
+            now,
+            hours_since_last_plow=age_hours,
+        )
+        payload = build_payload(
+            cfg,
+            now=now,
+            history=history,
+            met_url=met_url,
+            near=near,
+            hours=hours,
+            prediction=prediction,
+        )
+        html_page = render_html(payload)
+        if args.dry_run:
+            print("Dry run: prediction rendered in memory; files not written")
+            print(
+                json.dumps(
+                    {
+                        "probability_12h": prediction["probability_12h"],
+                        "base_rate": prediction["base_rate"],
+                        "max_score": prediction["max_score"],
+                        "data_completeness": prediction["data_completeness"],
+                        "history_snapshot": snapshot["timestamp"],
+                    },
+                    indent=2,
+                )
+            )
+            if changed:
+                logging.info("Dry run: current snapshot would be appended")
+            return 0
+        HISTORY.parent.mkdir(parents=True, exist_ok=True)
+        HISTORY.write_text(
+            json.dumps(history, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        PREDICTION_JSON.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        PAGE.write_text(html_page, encoding="utf-8")
+        logging.info(
+            "Wrote %s, %s and %s (P(1+ plow/12h)=%.2f%%, base=%.2f%%)",
+            PAGE.relative_to(REPO),
+            PREDICTION_JSON.relative_to(REPO),
+            HISTORY.relative_to(REPO),
+            prediction["probability_12h"] * 100,
+            prediction["base_rate"]["probability_12h"] * 100,
+        )
+        return 0
+    except Exception as exc:  # noqa: BLE001 - fail the workflow without overwriting the page
+        logging.error("Prediction failed: %s", exc)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

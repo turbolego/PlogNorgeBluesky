@@ -1,0 +1,57 @@
+name: Snowplow 12h prediction
+
+on:
+  # Every 12 hours at 00:17 and 12:17 UTC (GitHub cron can delay a few minutes).
+  schedule:
+    - cron: "17 */12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: snowplow-prediction
+  cancel-in-progress: false
+
+jobs:
+  predict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install minimal dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "requests>=2.32" "python-dotenv>=1.0"
+
+      - name: Compile-check prediction code
+        run: python -m py_compile prediction.py prediction_model.py prediction_render.py
+
+      - name: Build prediction page
+        run: python prediction.py
+
+      - name: Commit updated page and data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add prediction.html data/prediction.json data/plow_history.json
+          if git diff --cached --quiet; then
+            echo "No prediction changes to commit."
+            exit 0
+          fi
+          git commit -m "Update 12h snowplow prediction (auto)"
+          for attempt in 1 2 3; do
+            if git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin HEAD; then
+              exit 0
+            fi
+            echo "Push attempt ${attempt} failed; retrying."
+            sleep 5
+          done
+          exit 1
