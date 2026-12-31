@@ -308,20 +308,45 @@ def render_html(payload: Mapping[str, Any]) -> str:
     brier_weather_text = f"{float(brier_weather):.4f}" if brier_weather is not None else "—"
     brier_baseline_text = f"{float(brier_baseline):.4f}" if brier_baseline is not None else "—"
     beats_text = "Yes" if beats is True else "No" if beats is False else "—"
+    span_days = float(validation.get("span_days") or 0.0)
+    brier_difference = validation.get("brier_difference")
+    bootstrap_ci = validation.get("bootstrap_ci") or [None, None]
+    full_season = bool(validation.get("full_season"))
+    ci_excludes_zero = validation.get("ci_excludes_zero")
+    min_validation_days = int(validation.get("min_validation_days") or 150)
+    diff_text = (
+        f"{float(brier_difference):+.4f}" if brier_difference is not None else "—"
+    )
+    if (
+        isinstance(bootstrap_ci, (list, tuple))
+        and len(bootstrap_ci) == 2
+        and bootstrap_ci[0] is not None
+        and bootstrap_ci[1] is not None
+    ):
+        ci_text = f"[{float(bootstrap_ci[0]):.4f}, {float(bootstrap_ci[1]):.4f}]"
+    else:
+        ci_text = "—"
+    full_text = "Yes" if full_season else "No"
+    ci_zero_text = "Yes" if ci_excludes_zero is True else "No" if ci_excludes_zero is False else "—"
+    requirements = (
+        f"Validation requires a full season ({min_validation_days} d scored span) "
+        "and a bootstrap 95% CI for the Brier difference that excludes zero."
+    )
     if validation_status == "validated":
         validation_note = (
             f"The weather model beats the constant-rate baseline on {scored} settled windows "
-            f"(Brier {brier_weather_text} vs {brier_baseline_text})."
+            f"(Brier {brier_weather_text} vs {brier_baseline_text}); {requirements}"
         )
     elif validation_status == "experimental":
         validation_note = (
-            f"The weather model has not yet beaten the constant-rate baseline on {scored} "
-            f"settled windows (Brier {brier_weather_text} vs {brier_baseline_text})."
+            f"The weather model has not yet met the full-season/CI bar on {scored} "
+            f"settled windows (Brier {brier_weather_text} vs {brier_baseline_text}). "
+            f"{requirements}"
         )
     else:
         validation_note = (
             f"No settled prediction outcomes yet ({scored} scored, {pending} pending); "
-            f"predictions are logged and scored when their window ends."
+            f"predictions are logged and scored when their window ends. {requirements}"
         )
     data_source = payload.get("data_source") or {}
     data_age = data_source.get("last_visit_age_hours")
@@ -520,8 +545,9 @@ def render_html(payload: Mapping[str, Any]) -> str:
 <main>
   <div class="banner {validation_class}">
     <strong>{validation_label}.</strong> {validation_note}
-    Until the weather model beats the constant-rate baseline on at least {min_samples}
-    settled windows, treat this page as an indicator of conditions, not a forecast.
+    Until the weather model beats the constant-rate baseline on a full season with a
+    95% bootstrap CI excluding zero (minimum {min_samples} settled windows), treat this
+    page as an indicator of conditions, not a forecast.
   </div>
 
   <header>
@@ -565,13 +591,18 @@ def render_html(payload: Mapping[str, Any]) -> str:
       <dt>Settled windows</dt><dd>{scored} scored / {pending} pending (minimum {min_samples})</dd>
       <dt>Brier — weather</dt><dd>{brier_weather_text}</dd>
       <dt>Brier — constant rate</dt><dd>{brier_baseline_text}</dd>
-      <dt>Beats baseline?</dt><dd>{beats_text}</dd>
+      <dt>Brier diff (weather − base)</dt><dd>{diff_text}</dd>
+      <dt>95% bootstrap CI</dt><dd>{ci_text}</dd>
+      <dt>Scored span</dt><dd>{span_days:.0f} d / {min_validation_days} d full season</dd>
+      <dt>Full season / CI excludes 0</dt><dd>{full_text} / {ci_zero_text}</dd>
+      <dt>Point estimate beats baseline?</dt><dd>{beats_text}</dd>
     </dl>
     <p class="muted small">
       Brier is the mean squared error of the 12-hour probability against the observed
       outcome (0 is perfect, 0.25 is a constant 50%). The baseline is each prediction's
-      historical base rate. Until the weather model beats it on at least {min_samples}
-      settled windows, the page is experimental.
+      historical base rate. A point-estimate improvement is not enough: the page stays
+      experimental until the scored span is a full season and the bootstrap CI excludes
+      zero (minimum {min_samples} settled windows).
     </p>
   </section>
 

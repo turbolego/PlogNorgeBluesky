@@ -46,7 +46,6 @@ from validation import (
     append_jsonl,
     combined_history,
     compute_scores,
-    forecast_scores,
     read_jsonl,
     write_scores,
 )
@@ -295,7 +294,7 @@ def main() -> int:
             parse_iso(value) for value in snapshot["last_visit"].values()
         ) if snapshot["last_visit"] else None
         age_hours = (now - last_plow).total_seconds() / 3600 if last_plow else None
-        weather_history = forecast_scores(read_jsonl(FORECAST_LOG))
+        weather_history = read_jsonl(FORECAST_LOG)
         snow_since = (
             sum(
                 float(hour.get("snow_mm_h") or 0.0)
@@ -312,13 +311,11 @@ def main() -> int:
             hours,
             now,
             hours_since_last_plow=age_hours,
-            weather_score_history=weather_history,
+            weather_history_entries=weather_history,
             snow_since_last_plow_mm=snow_since,
         )
-        window_start = hours[0]["time"] if hours else iso_z(now)
-        window_end = (
-            parse_iso(window_start) + timedelta(hours=len(hours))
-        ).isoformat().replace("+00:00", "Z")
+        window_start = iso_z(now)
+        window_end = (now + timedelta(hours=12)).isoformat().replace("+00:00", "Z")
         forecast_entry = {
             "generated_at": iso_z(now),
             "hours": [

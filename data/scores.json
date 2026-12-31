@@ -6,5 +6,12 @@
   "brier_weather": null,
   "brier_baseline": null,
   "beats_baseline": null,
-  "note": "No settled prediction outcomes yet; predictions and visits are logged by the scheduled workflows."
+  "note": "No settled prediction outcomes yet; validation needs a full season and a bootstrap CI excluding zero.",
+  "brier_difference": null,
+  "bootstrap_ci": null,
+  "ci_excludes_zero": null,
+  "span_days": 0.0,
+  "full_season": false,
+  "min_validation_days": 150,
+  "bootstrap_iterations": 1000
 }

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -32,6 +33,7 @@ FORECAST_LOG = DATA / "forecast_log.jsonl"
 PREDICTIONS_LOG = DATA / "predictions.jsonl"
 SCORES = DATA / "scores.json"
 MIN_SAMPLES = 20
+MIN_VALIDATION_DAYS = 150  # approximate full Nov-Mar season
 
 
 def append_jsonl(path: Path, entry: Mapping[str, Any]) -> None:
@@ -135,50 +137,88 @@ def _outcome(
     prediction: Mapping[str, Any],
     visit_entries: Sequence[Mapping[str, Any]],
 ) -> int | None:
-    """Return 1/0 for a settled window, or None when no later snapshot exists."""
+    """Return 1/0 for a settled window, or None when no later snapshot exists.
+
+    Uses the latest snapshot at/before the window start as the baseline and
+    scans every later snapshot (not just the first one after the window) for a
+    last-visit increase inside the window. A plow after the window is ignored.
+    """
     start = parse_iso(prediction["window_start"])
     end = parse_iso(prediction["window_end"])
-    before: Mapping[str, Any] | None = None
-    after: Mapping[str, Any] | None = None
-    for entry in visit_entries:
-        timestamp = parse_iso(entry["timestamp"])
-        if timestamp <= start:
+    ordered = sorted(visit_entries, key=lambda entry: parse_iso(entry["timestamp"]))
+    before = None
+    for entry in ordered:
+        if parse_iso(entry["timestamp"]) <= start:
             before = entry
-        if timestamp >= end and after is None:
-            after = entry
-    if before is None or after is None:
+    if before is None:
+        return None
+    if not any(parse_iso(entry["timestamp"]) >= end for entry in ordered):
         return None
     baseline = _snapshot_last_visits(before)
-    observed = _snapshot_last_visits(after)
-    for seg_id, visited in observed.items():
-        old = baseline.get(seg_id)
-        if old is None:
+    for entry in ordered:
+        if parse_iso(entry["timestamp"]) <= start:
             continue
-        if start < visited <= end and visited > old:
-            return 1
+        observed = _snapshot_last_visits(entry)
+        for seg_id, visited in observed.items():
+            old = baseline.get(seg_id)
+            if old is None:
+                continue
+            if start < visited <= end and visited > old:
+                return 1
     return 0
+
+
+def _bootstrap_difference(
+    scored: Sequence[tuple[float, float, int]],
+    iterations: int,
+    seed: int,
+) -> tuple[float, float]:
+    """Percentile bootstrap CI for (weather Brier - baseline Brier)."""
+    rng = random.Random(seed)
+    count = len(scored)
+    differences: list[float] = []
+    for _ in range(iterations):
+        weather = 0.0
+        baseline = 0.0
+        for _ in range(count):
+            probability, base_rate, outcome = scored[rng.randrange(count)]
+            weather += (probability - outcome) ** 2
+            baseline += (base_rate - outcome) ** 2
+        differences.append(weather / count - baseline / count)
+    differences.sort()
+    low = differences[max(0, int(0.025 * iterations))]
+    high = differences[min(iterations - 1, int(0.975 * iterations))]
+    return low, high
 
 
 def compute_scores(
     predictions: Sequence[Mapping[str, Any]],
     visit_entries: Sequence[Mapping[str, Any]],
     min_samples: int = MIN_SAMPLES,
+    bootstrap_iterations: int = 1000,
+    seed: int = 0,
 ) -> dict[str, Any]:
-    """Brier scores (weather vs constant historical rate) for settled predictions."""
+    """Brier scores (weather vs constant historical rate) for settled predictions.
+
+    "validated" requires the pre-set minimum sample, a full-season scored span
+    (MIN_VALIDATION_DAYS), and a bootstrap 95% CI for the Brier difference that
+    excludes zero. A tiny or short lucky improvement stays "experimental".
+    """
     scored: list[tuple[float, float, int]] = []
+    scored_items: list[tuple[tuple[float, float, int], Mapping[str, Any]]] = []
     pending = 0
     for prediction in predictions:
         outcome = _outcome(prediction, visit_entries)
         if outcome is None:
             pending += 1
             continue
-        scored.append(
-            (
-                float(prediction["probability_12h"]),
-                float(prediction["base_rate"]),
-                outcome,
-            )
+        item = (
+            float(prediction["probability_12h"]),
+            float(prediction["base_rate"]),
+            outcome,
         )
+        scored.append(item)
+        scored_items.append((item, prediction))
     if not scored:
         return {
             "status": "insufficient_data",
@@ -187,27 +227,70 @@ def compute_scores(
             "min_samples": min_samples,
             "brier_weather": None,
             "brier_baseline": None,
+            "brier_difference": None,
+            "bootstrap_ci": None,
+            "ci_excludes_zero": None,
+            "span_days": 0.0,
+            "full_season": False,
+            "min_validation_days": MIN_VALIDATION_DAYS,
+            "bootstrap_iterations": bootstrap_iterations,
             "beats_baseline": None,
             "generated_at": iso_z(datetime.now(timezone.utc)),
             "note": "No settled prediction outcomes yet; logging predictions and outcomes.",
         }
     weather = sum((p - outcome) ** 2 for p, _, outcome in scored) / len(scored)
     baseline = sum((base - outcome) ** 2 for _, base, outcome in scored) / len(scored)
-    beats = len(scored) >= min_samples and weather < baseline
+    difference = weather - baseline
+    ci_low, ci_high = _bootstrap_difference(scored, bootstrap_iterations, seed)
+    span_start = min(parse_iso(item[1]["window_start"]) for item in scored_items)
+    span_end = max(parse_iso(item[1]["window_end"]) for item in scored_items)
+    span_days = (span_end - span_start).total_seconds() / 86400.0
+    full_season = span_days >= MIN_VALIDATION_DAYS
+    ci_excludes_zero = ci_high < 0
+    beats = len(scored) >= min_samples and difference < 0
+    validated = (
+        len(scored) >= min_samples and full_season and ci_excludes_zero
+    )
+    status = "validated" if validated else (
+        "experimental" if len(scored) >= min_samples else "insufficient_data"
+    )
+    if validated:
+        note = (
+            f"Full season ({span_days:.0f} d) and bootstrap 95% CI "
+            f"[{ci_low:.4f}, {ci_high:.4f}] excludes zero; weather beats the "
+            "constant-rate baseline."
+        )
+    elif len(scored) < min_samples:
+        note = f"Only {len(scored)} settled predictions (min {min_samples})."
+    elif not full_season:
+        note = (
+            f"Scored span {span_days:.0f} d is below the {MIN_VALIDATION_DAYS} d "
+            "full-season requirement; collecting more history."
+        )
+    elif not ci_excludes_zero:
+        note = (
+            "Bootstrap 95% CI for the Brier difference includes zero; the weather "
+            "model is not yet distinguishable from the baseline."
+        )
+    else:
+        note = "Weather model has not beaten the constant-rate baseline yet."
     return {
-        "status": "validated" if beats else "experimental",
+        "status": status,
         "scored": len(scored),
         "pending": pending,
         "min_samples": min_samples,
         "brier_weather": round(weather, 6),
         "brier_baseline": round(baseline, 6),
+        "brier_difference": round(difference, 6),
+        "bootstrap_ci": [round(ci_low, 6), round(ci_high, 6)],
+        "ci_excludes_zero": ci_excludes_zero,
+        "span_days": round(span_days, 1),
+        "full_season": full_season,
+        "min_validation_days": MIN_VALIDATION_DAYS,
+        "bootstrap_iterations": bootstrap_iterations,
         "beats_baseline": beats,
         "generated_at": iso_z(datetime.now(timezone.utc)),
-        "note": (
-            "Weather model beats the constant-rate baseline."
-            if beats
-            else "Weather model has not beaten the constant-rate baseline yet."
-        ),
+        "note": note,
     }
 
 

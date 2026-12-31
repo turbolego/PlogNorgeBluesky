@@ -6,11 +6,15 @@ import math
 import re
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import prediction
 import prediction_model as model
+import validation
 from config import load_config
 from prediction_render import render_html
+
+ROOT = Path(__file__).resolve().parents[1]
 
 UTC = timezone.utc
 
@@ -240,12 +244,33 @@ class RendererTests(unittest.TestCase):
             },
             "history": {"snapshots": 3, "backfill": {}},
             "prediction": result,
+            "validation": {
+                "status": "validated",
+                "scored": 340,
+                "pending": 0,
+                "min_samples": 20,
+                "brier_weather": 0.12,
+                "brier_baseline": 0.42,
+                "brier_difference": -0.30,
+                "bootstrap_ci": [-0.40, -0.20],
+                "ci_excludes_zero": True,
+                "span_days": 170.0,
+                "full_season": True,
+                "min_validation_days": 150,
+                "bootstrap_iterations": 1000,
+                "beats_baseline": True,
+            },
         }
         page = render_html(payload)
         self.assertTrue(page.startswith("<!doctype html>"))
         self.assertEqual(page.count("<svg"), 2)
         self.assertIn(" at 12 h", page)
         self.assertIn("Hour (local)", page)
+        self.assertIn("Validated", page)
+        self.assertIn("Brier diff (weather − base)", page)
+        self.assertIn("95% bootstrap CI", page)
+        self.assertIn("Full season / CI excludes 0", page)
+        self.assertIn("Yes / Yes", page)
         self.assertNotRegex(page, r"\bNone\b|\bnan\b")
         self.assertNotIn("{_", page)
         body = re.search(r"<tbody>(.*?)</tbody>", page, re.S)
@@ -363,6 +388,52 @@ def _event_snapshots() -> list[dict]:
     ]
 
 
+def _forecast_entry(start: datetime, score: float) -> dict:
+    iso = start.isoformat().replace("+00:00", "Z")
+    return {
+        "generated_at": iso,
+        "hours": [{"time": iso, "score": score, "unknown": False} for _ in range(12)],
+    }
+
+
+def _forecast_history(start: datetime, count: int, score: float = 1.0) -> list[dict]:
+    return [_forecast_entry(start + timedelta(hours=12 * index), score) for index in range(count)]
+
+
+def _season_data() -> tuple[list[dict], list[dict]]:
+    """~170 days of plows/visits and 12 h predictions with a strong signal."""
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    first = start - timedelta(days=2, hours=5)
+    plows = [first + timedelta(days=5 * index) for index in range(40)]
+    visits: list[dict] = []
+    timestamp = start
+    while timestamp < start + timedelta(days=180):
+        last = plows[0]
+        for plow in plows:
+            if plow <= timestamp:
+                last = plow
+            else:
+                break
+        visits.append({
+            "timestamp": timestamp.isoformat().replace("+00:00", "Z"),
+            "segments": {"1": {"last_visit": last.isoformat().replace("+00:00", "Z")}},
+        })
+        timestamp += timedelta(hours=6)
+    predictions: list[dict] = []
+    timestamp = start
+    while timestamp < start + timedelta(days=170):
+        end = timestamp + timedelta(hours=12)
+        outcome = 1 if any(timestamp < plow <= end for plow in plows) else 0
+        predictions.append({
+            "window_start": timestamp.isoformat().replace("+00:00", "Z"),
+            "window_end": end.isoformat().replace("+00:00", "Z"),
+            "probability_12h": 0.95 if outcome else 0.05,
+            "base_rate": 0.5,
+        })
+        timestamp += timedelta(hours=12)
+    return predictions, visits
+
+
 class ReviewFixTests(unittest.TestCase):
     def test_exact_poisson_ci_matches_reference(self):
         low, high = model.poisson_rate_ci(8, 1141.1)
@@ -392,15 +463,112 @@ class ReviewFixTests(unittest.TestCase):
         hours = hours_for("2026-03-01T00:00:00Z", 12,
                           now=datetime(2026, 3, 1, tzinfo=UTC),
                           precip=0.0, temp=0.0, symbol="clear", wind=1.0)
+        applied_entries = _forecast_history(
+            datetime(2026, 1, 1, tzinfo=UTC), 45, score=1.0
+        )
         with_history = model.predict(
             snapshots, hours, datetime(2026, 3, 1, tzinfo=UTC),
-            weather_score_history=[0.0] * 12 + [1.0] * 12,
+            weather_history_entries=applied_entries,
         )
         without_history = model.predict(snapshots, hours, datetime(2026, 3, 1, tzinfo=UTC))
         base = with_history["base_rate"]["probability_12h"]
         self.assertLess(with_history["probability_12h"], base)
         self.assertAlmostEqual(without_history["probability_12h"], base, places=12)
         self.assertGreater(with_history["weather_normalization"], 1.0)
+        self.assertFalse(with_history["weather_normalization_held_back"])
+
+    def test_one_stormy_run_does_not_normalize_current_forecast(self):
+        snapshots = _event_snapshots()
+        hours = hours_for("2026-03-01T00:00:00Z", 12,
+                          now=datetime(2026, 3, 1, tzinfo=UTC),
+                          precip=0.0, temp=0.0, symbol="clear", wind=1.0)
+        without_history = model.predict(snapshots, hours, datetime(2026, 3, 1, tzinfo=UTC))
+        one_run = model.predict(
+            snapshots, hours, datetime(2026, 3, 1, tzinfo=UTC),
+            weather_history_entries=_forecast_history(
+                datetime(2026, 1, 1, tzinfo=UTC), 1, score=1.0
+            ),
+        )
+        self.assertTrue(one_run["weather_normalization_held_back"])
+        self.assertEqual(one_run["weather_normalization"], 1.0)
+        self.assertAlmostEqual(one_run["probability_12h"], without_history["probability_12h"], places=12)
+        self.assertTrue(any("held back" in reason for reason in one_run["reasons"]))
+
+    def test_winter_exposure_sums_per_season(self):
+        snapshots = [
+            {"timestamp": "2025-12-01T00:00:00Z", "last_visit": {"1": "2025-11-01T00:00:00Z"}},
+            {"timestamp": "2026-01-01T00:00:00Z", "last_visit": {"1": "2025-12-01T00:00:00Z"}},
+            {"timestamp": "2026-11-01T00:00:00Z", "last_visit": {"1": "2025-11-01T00:00:00Z"}},
+        ]
+        result = model.historical_base_rate(snapshots, winter_only=True)
+        self.assertEqual(result["exposure_hours"], 1464.0)  # 61 d, no Apr-Oct gap
+        self.assertEqual(result["events"], 1)
+
+    def test_outcome_scans_all_later_snapshots(self):
+        visits = [
+            {"timestamp": "2026-12-01T00:00:00Z",
+             "segments": {"1": {"last_visit": "2026-11-30T23:00:00Z"},
+                          "2": {"last_visit": "2026-11-30T23:00:00Z"}}},
+            {"timestamp": "2026-12-01T12:30:00Z",
+             "segments": {"1": {"last_visit": "2026-11-30T23:00:00Z"},
+                          "2": {"last_visit": "2026-11-30T23:00:00Z"}}},
+            {"timestamp": "2026-12-01T13:30:00Z",
+             "segments": {"1": {"last_visit": "2026-12-01T05:00:00Z"},
+                          "2": {"last_visit": "2026-12-01T13:00:00Z"}}},
+        ]
+        prediction = {
+            "window_start": "2026-12-01T00:00:00Z",
+            "window_end": "2026-12-01T12:00:00Z",
+            "probability_12h": 0.5,
+            "base_rate": 0.1,
+        }
+        self.assertEqual(validation._outcome(prediction, visits), 1)
+
+    def test_outcome_ignores_plow_before_window_start(self):
+        visits = [
+            {"timestamp": "2026-12-31T10:00:00Z",
+             "segments": {"1": {"last_visit": "2026-12-31T09:00:00Z"}}},
+            {"timestamp": "2026-12-31T10:20:00Z",
+             "segments": {"1": {"last_visit": "2026-12-31T10:20:00Z"}}},
+            {"timestamp": "2026-12-31T11:00:00Z",
+             "segments": {"1": {"last_visit": "2026-12-31T10:20:00Z"}}},
+            {"timestamp": "2026-12-31T23:00:00Z",
+             "segments": {"1": {"last_visit": "2026-12-31T10:20:00Z"}}},
+        ]
+        prediction = {
+            "window_start": "2026-12-31T10:39:00Z",
+            "window_end": "2026-12-31T22:39:00Z",
+            "probability_12h": 0.5,
+            "base_rate": 0.1,
+        }
+        self.assertEqual(validation._outcome(prediction, visits), 0)
+
+    def test_validation_requires_full_season_and_bootstrap(self):
+        predictions, visits = _season_data()
+        scores = validation.compute_scores(predictions, visits, bootstrap_iterations=200)
+        self.assertEqual(scores["status"], "validated")
+        self.assertTrue(scores["full_season"])
+        self.assertTrue(scores["ci_excludes_zero"])
+        self.assertLess(scores["brier_difference"], 0)
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        short = [
+            prediction for prediction in predictions
+            if datetime.fromisoformat(prediction["window_start"].replace("Z", "+00:00"))
+            < start + timedelta(days=10)
+        ]
+        short_scores = validation.compute_scores(
+            short, visits, min_samples=5, bootstrap_iterations=200
+        )
+        self.assertTrue(short_scores["beats_baseline"])
+        self.assertFalse(short_scores["full_season"])
+        self.assertEqual(short_scores["status"], "experimental")
+
+    def test_workflow_collision_guards(self):
+        bot = (ROOT / ".github/workflows/snow-plow-bot.yml").read_text()
+        self.assertIn("git pull --rebase origin main", bot)
+        attributes = (ROOT / ".gitattributes").read_text()
+        self.assertIn("data/*.jsonl merge=union", attributes)
 
     def test_winter_only_excludes_summer_events(self):
         winter = [
@@ -445,12 +613,13 @@ class ReviewFixTests(unittest.TestCase):
              "probability_12h": 0.8, "base_rate": 0.1},
         ]
         scores = validation.compute_scores(predictions, visits, min_samples=2)
-        self.assertEqual(scores["status"], "validated")
+        self.assertEqual(scores["status"], "experimental")
         self.assertAlmostEqual(scores["brier_weather"], 0.04, places=6)
         self.assertAlmostEqual(scores["brier_baseline"], 0.41, places=6)
         self.assertTrue(scores["beats_baseline"])
+        self.assertFalse(scores["full_season"])
         enough = validation.compute_scores(predictions, visits, min_samples=20)
-        self.assertEqual(enough["status"], "experimental")
+        self.assertEqual(enough["status"], "insufficient_data")
         self.assertFalse(enough["beats_baseline"])
 
 

@@ -82,5 +82,8 @@ jobs:
             echo "No changes to map/state/visits log — skipping commit."
           else
             git commit -m "Update $MAP, $STATE and visits log (auto)"
+            # Rebase onto the latest main before pushing: the prediction
+            # workflow also appends to data/visits.jsonl and can commit first.
+            git pull --rebase origin main
             git push origin main
           fi
