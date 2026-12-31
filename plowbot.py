@@ -211,7 +211,14 @@ def _read_state(cfg: Config) -> tuple[dict[str, str] | None, bool, datetime | No
                 updated_at = updated_at.replace(tzinfo=timezone.utc)
         except ValueError:
             updated_at = None
-    return {str(k): str(v).strip().lower() for k, v in segments.items()}, legacy, updated_at
+    def normalize(value: object) -> str:
+        text = str(value).strip()
+        # v2 stores colours (normalise case for comparison); v1 stores
+        # timestamps, whose "Z" UTC suffix must keep its case: fromisoformat
+        # rejects a lowercase "z".
+        return text.lower() if text.startswith("#") else text
+
+    return {str(k): normalize(v) for k, v in segments.items()}, legacy, updated_at
 
 
 def load_state(cfg: Config) -> dict[str, str] | None:

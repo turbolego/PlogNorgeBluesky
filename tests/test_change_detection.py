@@ -163,6 +163,21 @@ class ChangeDetectionTests(unittest.TestCase):
             plowbot.has_segment_changes(self.cfg, [seg("1", "#ff0000")], GROUP)
         )
 
+    def test_read_state_preserves_legacy_timestamp_case(self):
+        self.write_state({"segments": {"1": "2026-12-19T13:00:00Z"}})
+        segments, legacy, _ = plowbot._read_state(self.cfg)
+        self.assertTrue(legacy)
+        # Lowercasing would turn the UTC "Z" into "z", which fromisoformat rejects.
+        self.assertEqual(segments, {"1": "2026-12-19T13:00:00Z"})
+
+    def test_legacy_z_timestamp_migrates_silently_when_colours_match(self):
+        self.write_legacy_state(
+            {"1": "2026-12-19T13:00:00Z", "2": "2026-12-19T13:00:00Z"},
+            updated_at="2026-12-19T15:44:52.596529Z",
+        )
+        near = [seg("1", "#33ff00"), seg("2", "#33ff00")]
+        self.assertFalse(plowbot.has_segment_changes(self.cfg, near, GROUP))
+
     def test_colour_for_last_visit_buckets(self):
         now = datetime(2026, 12, 20, 12, 0, tzinfo=ZoneInfo("Europe/Oslo"))
         self.assertEqual(
