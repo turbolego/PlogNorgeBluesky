@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tools"))
 
 import precipitation_features as pf  # noqa: E402
@@ -205,6 +206,11 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         lines += [f"**Stop reason:** {report['stop_reason']}", ""]
 
     lines += [
+        "## Scaffold status",
+        "",
+        "No model uses the precipitation features; this harness is a scaffold, not a validation of the features.",
+        "The Brier score covers only the current model against the constant base rate; no augmented model was scored.",
+        "",
         "## Result",
         "",
         "| Metric | Value |",
@@ -308,6 +314,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         "## What this run did not do",
         "",
         "- It did not tune a model or claim a win.",
+        "- It did not use the precipitation features in any model; this is a scaffold, not a validation of the features.",
+        "- Its Brier score covers only the current model vs the constant base rate; no augmented model was scored.",
         "- It did not fit an augmented model; there are no labelled windows to fit one.",
         "- It did not modify `data/scores.json`, predictions, visits or the precipitation log.",
         "- It did not post to Bluesky or change the live probability.",

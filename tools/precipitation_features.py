@@ -23,8 +23,6 @@ from zoneinfo import ZoneInfo
 HOUR = timedelta(hours=1)
 RECENT_WINDOWS = (6, 12)
 MIN_SAMPLES = 20
-MIN_VALIDATION_DAYS = 150
-MIN_WINDOWS_PER_MONTH = 5
 WINTER_MONTHS = {11, 12, 1, 2, 3}
 
 
@@ -267,229 +265,6 @@ def outcome_for_window(
     return 0
 
 
-@dataclass(frozen=True)
-class ScoredWindow:
-    window_start: datetime
-    window_end: datetime
-    current_probability: float
-    base_rate: float
-    outcome: int
-
-
-@dataclass(frozen=True)
-class ScoreSet:
-    predictions: int
-    scored: tuple[ScoredWindow, ...]
-    pending: int
-    off_season: int
-
-
-def score_predictions(
-    predictions: Sequence[Mapping[str, Any]],
-    visit_entries: Sequence[Mapping[str, Any]],
-) -> ScoreSet:
-    """Score settled winter predictions; pending/off-season windows are not scored."""
-    scored: list[ScoredWindow] = []
-    pending = 0
-    off_season = 0
-    for prediction in predictions:
-        start = parse_iso(str(prediction["window_start"]))
-        if start.month not in WINTER_MONTHS:
-            off_season += 1
-            continue
-        outcome = outcome_for_window(prediction, visit_entries)
-        if outcome is None:
-            pending += 1
-            continue
-        scored.append(
-            ScoredWindow(
-                window_start=start,
-                window_end=parse_iso(str(prediction["window_end"])),
-                current_probability=float(prediction["probability_12h"]),
-                base_rate=float(prediction["base_rate"]),
-                outcome=outcome,
-            )
-        )
-    return ScoreSet(
-        predictions=len(predictions),
-        scored=tuple(scored),
-        pending=pending,
-        off_season=off_season,
-    )
-
-
-def _bootstrap_difference(
-    scored: Sequence[ScoredWindow],
-    iterations: int,
-    seed: int,
-) -> tuple[float, float]:
-    """Percentile bootstrap CI for (current Brier - base-rate Brier)."""
-    import random
-
-    rng = random.Random(seed)
-    count = len(scored)
-    differences: list[float] = []
-    for _ in range(iterations):
-        current = 0.0
-        base = 0.0
-        for _ in range(count):
-            window = scored[rng.randrange(count)]
-            current += (window.current_probability - window.outcome) ** 2
-            base += (window.base_rate - window.outcome) ** 2
-        differences.append(current / count - base / count)
-    differences.sort()
-    low = differences[max(0, int(0.025 * iterations))]
-    high = differences[min(iterations - 1, int(0.975 * iterations))]
-    return low, high
-
-
-def brier_summary(
-    scored: Sequence[ScoredWindow],
-    min_samples: int = MIN_SAMPLES,
-    bootstrap_iterations: int = 1000,
-    seed: int = 0,
-) -> dict[str, Any]:
-    """Brier for the current model and the constant base rate, with a bootstrap CI."""
-    if not scored:
-        return {
-            "n": 0,
-            "brier_current": None,
-            "brier_base": None,
-            "brier_difference": None,
-            "bootstrap_ci": None,
-            "ci_excludes_zero": None,
-            "beats_baseline": None,
-        }
-    current = sum(
-        (window.current_probability - window.outcome) ** 2 for window in scored
-    ) / len(scored)
-    base = sum((window.base_rate - window.outcome) ** 2 for window in scored) / len(
-        scored
-    )
-    difference = current - base
-    ci_low, ci_high = _bootstrap_difference(
-        scored, bootstrap_iterations, seed
-    )
-    return {
-        "n": len(scored),
-        "brier_current": round(current, 6),
-        "brier_base": round(base, 6),
-        "brier_difference": round(difference, 6),
-        "bootstrap_ci": [round(ci_low, 6), round(ci_high, 6)],
-        "ci_excludes_zero": ci_high < 0,
-        "beats_baseline": (
-            (len(scored) >= min_samples and difference < 0)
-            if len(scored) >= min_samples
-            else None
-        ),
-    }
-
-
-def time_splits(
-    scored: Sequence[ScoredWindow],
-    mode: str = "half",
-) -> list[dict[str, Any]]:
-    """Brier by time: first/second half or by winter month."""
-    if not scored:
-        return []
-    if mode == "half":
-        ordered = sorted(scored, key=lambda window: window.window_start)
-        midpoint = len(ordered) // 2
-        groups = [
-            ("first_half", ordered[:midpoint]),
-            ("second_half", ordered[midpoint:]),
-        ]
-    elif mode == "month":
-        grouped: dict[int, list[ScoredWindow]] = {}
-        for window in scored:
-            grouped.setdefault(window.window_start.month, []).append(window)
-        groups = [
-            (f"{month:02d}", grouped[month])
-            for month in sorted(grouped)
-        ]
-    else:
-        raise ValueError(f"unknown time split mode: {mode!r}")
-
-    splits: list[dict[str, Any]] = []
-    for label, group in groups:
-        if not group:
-            continue
-        current = sum(
-            (window.current_probability - window.outcome) ** 2 for window in group
-        ) / len(group)
-        base = sum((window.base_rate - window.outcome) ** 2 for window in group) / len(
-            group
-        )
-        splits.append(
-            {
-                "label": label,
-                "start": min(window.window_start for window in group).isoformat().replace(
-                    "+00:00", "Z"
-                ),
-                "end": max(window.window_end for window in group).isoformat().replace(
-                    "+00:00", "Z"
-                ),
-                "scored": len(group),
-                "brier_current": round(current, 6),
-                "brier_base": round(base, 6),
-                "brier_difference": round(current - base, 6),
-            }
-        )
-    return splits
-
-
-def _status(
-    score_set: ScoreSet,
-    brier: Mapping[str, Any],
-    min_samples: int,
-) -> tuple[str, str | None]:
-    """Apply the pre-set minimum sample and full-season gates."""
-    count = len(score_set.scored)
-    if count == 0:
-        return (
-            "insufficient_data",
-            "No settled labelled winter windows (0). Brier is not computable; "
-            "the window(s) are pending or outcomes have not been observed.",
-        )
-    if count < min_samples:
-        return (
-            "insufficient_data",
-            f"Only {count} settled winter window(s) (< min_samples={min_samples}). "
-            "Brier point estimates are diagnostics only; no win is claimed and "
-            "no tuning was done.",
-        )
-    span_days = (
-        max(window.window_end for window in score_set.scored)
-        - min(window.window_start for window in score_set.scored)
-    ).total_seconds() / 86400.0
-    counts = {month: 0 for month in WINTER_MONTHS}
-    for window in score_set.scored:
-        counts[window.window_start.month] += 1
-    missing_months = [
-        month for month in WINTER_MONTHS if counts[month] < MIN_WINDOWS_PER_MONTH
-    ]
-    full_season = span_days >= MIN_VALIDATION_DAYS and not missing_months
-    if full_season and brier["ci_excludes_zero"] and brier["brier_difference"] < 0:
-        return "validated", None
-    reasons = []
-    if span_days < MIN_VALIDATION_DAYS:
-        reasons.append(f"span {span_days:.0f} d < {MIN_VALIDATION_DAYS} d")
-    if missing_months:
-        reasons.append(
-            "per-month minimum "
-            f"{MIN_WINDOWS_PER_MONTH} not met for "
-            + ", ".join(str(month) for month in sorted(missing_months))
-        )
-    if not brier["ci_excludes_zero"]:
-        reasons.append("bootstrap CI includes zero")
-    return (
-        "experimental",
-        "Full-season/per-month or CI gates not met ("
-        + "; ".join(reasons)
-        + "); experimental only, no win claimed.",
-    )
-
-
 def evaluate_experiment(
     predictions: Sequence[Mapping[str, Any]],
     visit_entries: Sequence[Mapping[str, Any]],
@@ -500,8 +275,26 @@ def evaluate_experiment(
     seed: int = 0,
     generated_at: str | datetime | None = None,
 ) -> dict[str, Any]:
-    """Run the offline precipitation-feature experiment on real or synthetic inputs."""
-    score_set = score_predictions(predictions, visit_entries)
+    """Run the offline precipitation-feature experiment.
+
+    This is a scaffold: no model uses the features below, and the Brier score
+    covers only the current model against the constant base rate. Scoring and
+    time splits are delegated to :mod:`validation` so there is one implementation.
+    """
+    import validation
+
+    scores = validation.compute_scores(
+        predictions=predictions,
+        visit_entries=visit_entries,
+        min_samples=min_samples,
+        bootstrap_iterations=bootstrap_iterations,
+        seed=seed,
+    )
+    off_season = sum(
+        1
+        for prediction in predictions
+        if parse_iso(str(prediction["window_start"])).month not in WINTER_MONTHS
+    )
     feature_rows: list[dict[str, Any]] = []
     for prediction in predictions:
         start = parse_iso(str(prediction["window_start"]))
@@ -531,13 +324,16 @@ def evaluate_experiment(
                 "missing_reasons": list(features.missing_reasons),
             }
         )
-    brier = brier_summary(
-        score_set.scored,
-        min_samples=min_samples,
-        bootstrap_iterations=bootstrap_iterations,
-        seed=seed,
-    )
-    status, stop_reason = _status(score_set, brier, min_samples)
+    brier = {
+        "n": scores["scored"],
+        "brier_current": scores["brier_weather"],
+        "brier_base": scores["brier_baseline"],
+        "brier_difference": scores["brier_difference"],
+        "bootstrap_ci": scores["bootstrap_ci"],
+        "ci_excludes_zero": scores["ci_excludes_zero"],
+        "beats_baseline": scores["beats_baseline"],
+    }
+    status = scores["status"]
     if generated_at is None:
         generated = datetime.now(timezone.utc)
     elif isinstance(generated_at, str):
@@ -546,17 +342,25 @@ def evaluate_experiment(
         generated = generated_at.astimezone(timezone.utc)
     return {
         "generated_at": generated.isoformat().replace("+00:00", "Z"),
+        "experiment_type": "scaffold",
+        "model_uses_features": False,
+        "brier_scope": "current_model_vs_constant_base_rate_only",
+        "limitations": [
+            "No model uses the precipitation features; this harness is a scaffold, not a validation of the features.",
+            "The Brier score covers only the current model against the constant base rate; no augmented model was scored.",
+            "With fewer than the pre-set minimum settled windows, no win is claimed and the Brier is not a validation.",
+        ],
         "min_samples": min_samples,
         "score_set": {
-            "predictions": score_set.predictions,
-            "scored": len(score_set.scored),
-            "pending": score_set.pending,
-            "off_season": score_set.off_season,
+            "predictions": len(predictions),
+            "scored": scores["scored"],
+            "pending": scores["pending"],
+            "off_season": off_season,
         },
         "brier": brier,
         "time_splits": {
-            "half": time_splits(score_set.scored, mode="half"),
-            "month": time_splits(score_set.scored, mode="month"),
+            "half": validation.time_splits(predictions, visit_entries, mode="half"),
+            "month": validation.time_splits(predictions, visit_entries, mode="month"),
         },
         "features": {
             "windows": feature_rows,
@@ -564,7 +368,7 @@ def evaluate_experiment(
             "incomplete": sum(1 for row in feature_rows if not row["complete"]),
         },
         "status": status,
-        "stop_reason": stop_reason,
+        "stop_reason": None if status == "validated" else scores["note"],
         "data": {
             "predictions": len(predictions),
             "visits": len(visit_entries),
@@ -572,8 +376,8 @@ def evaluate_experiment(
             "plow_events": len(plow_events),
         },
         "note": (
-            f"{len(score_set.scored)} scored, {score_set.pending} pending, "
-            f"{score_set.off_season} off-season; features complete for "
+            f"{scores['scored']} scored, {scores['pending']} pending, "
+            f"{off_season} off-season; features complete for "
             f"{sum(1 for row in feature_rows if row['complete'])} of "
             f"{len(feature_rows)} winter window(s)."
         ),

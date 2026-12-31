@@ -8,6 +8,7 @@
     "ci_excludes_zero": null,
     "n": 0
   },
+  "brier_scope": "current_model_vs_constant_base_rate_only",
   "data": {
     "observations": 0,
     "plow_events": 8,
@@ -40,6 +41,7 @@
       "sha256": "dd6c8bd2f6bbca246eae4ac75b903b29ea93ebfa8f7de21f15e6a0e4e1bc2d46"
     }
   },
+  "experiment_type": "scaffold",
   "features": {
     "complete": 0,
     "incomplete": 1,
@@ -61,8 +63,14 @@
       }
     ]
   },
-  "generated_at": "2026-12-31T14:42:11.274590Z",
+  "generated_at": "2026-12-31T15:57:19.924579Z",
+  "limitations": [
+    "No model uses the precipitation features; this harness is a scaffold, not a validation of the features.",
+    "The Brier score covers only the current model against the constant base rate; no augmented model was scored.",
+    "With fewer than the pre-set minimum settled windows, no win is claimed and the Brier is not a validation."
+  ],
   "min_samples": 20,
+  "model_uses_features": false,
   "note": "0 scored, 1 pending, 0 off-season; features complete for 0 of 1 winter window(s).",
   "pending_windows": [
     {
@@ -106,7 +114,7 @@
     "scored": 0
   },
   "status": "insufficient_data",
-  "stop_reason": "No settled labelled winter windows (0). Brier is not computable; the window(s) are pending or outcomes have not been observed.",
+  "stop_reason": "No settled winter (Nov-Mar) prediction outcomes yet; logging predictions and outcomes.",
   "time_splits": {
     "half": [],
     "month": []
