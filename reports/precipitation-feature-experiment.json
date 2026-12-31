@@ -10,10 +10,10 @@
   },
   "brier_scope": "current_model_vs_constant_base_rate_only",
   "data": {
-    "observations": 0,
+    "observations": 339,
     "plow_events": 8,
-    "predictions": 1,
-    "visits": 6
+    "predictions": 3,
+    "visits": 8
   },
   "data_snapshot": {
     "plow_history": {
@@ -23,27 +23,27 @@
       "sha256": "824cf399c71e9a465962ced88b292e355427f314c7fc8f4b753f76628b378751"
     },
     "precipitation_log": {
-      "entries": 0,
-      "exists": false,
+      "entries": 339,
+      "exists": true,
       "path": "data/precipitation_log.jsonl",
-      "sha256": null
+      "sha256": "da6b05c84b0e1e1a461fa02250bed3d277f2d7557f0b1a67bde993d8e8a9b10c"
     },
     "predictions": {
-      "entries": 1,
+      "entries": 3,
       "exists": true,
       "path": "data/predictions.jsonl",
-      "sha256": "77cf003a8790879bbe5a7b6c287a28168ecea4afc43af5d86a73c77a73793437"
+      "sha256": "5db641595f1a60fcb93152af9998aaf6bf9c97c5fece2f866bb877e5f122a619"
     },
     "visits": {
-      "entries": 6,
+      "entries": 8,
       "exists": true,
       "path": "data/visits.jsonl",
-      "sha256": "dd6c8bd2f6bbca246eae4ac75b903b29ea93ebfa8f7de21f15e6a0e4e1bc2d46"
+      "sha256": "c8f7e8ee056b1c2c5375f264ea5c9702342539260ad0c328fcc90af4b4ff4915"
     }
   },
   "experiment_type": "scaffold",
   "features": {
-    "complete": 0,
+    "complete": 2,
     "incomplete": 1,
     "windows": [
       {
@@ -60,10 +60,36 @@
         "snowfall_since_last_plow_cm": null,
         "window_end": "2026-12-31T23:49:22.185404Z",
         "window_start": "2026-12-31T11:49:22.185404Z"
+      },
+      {
+        "complete": true,
+        "hours_12h": 12,
+        "hours_6h": 6,
+        "hours_since_last_plow": 294,
+        "last_plow_at": "2026-12-19T12:06:09.717000Z",
+        "missing_reasons": [],
+        "snowfall_12h_cm": 0.84,
+        "snowfall_6h_cm": 0.0,
+        "snowfall_since_last_plow_cm": 5.25,
+        "window_end": "2027-01-01T06:33:29.237028Z",
+        "window_start": "2026-12-31T18:33:29.237028Z"
+      },
+      {
+        "complete": true,
+        "hours_12h": 12,
+        "hours_6h": 6,
+        "hours_since_last_plow": 295,
+        "last_plow_at": "2026-12-19T12:06:09.717000Z",
+        "missing_reasons": [],
+        "snowfall_12h_cm": 0.7,
+        "snowfall_6h_cm": 0.0,
+        "snowfall_since_last_plow_cm": 5.25,
+        "window_end": "2027-01-01T07:50:10.459082Z",
+        "window_start": "2026-12-31T19:50:10.459082Z"
       }
     ]
   },
-  "generated_at": "2026-12-31T15:57:19.924579Z",
+  "generated_at": "2026-12-31T19:53:42.229255Z",
   "limitations": [
     "No model uses the precipitation features; this harness is a scaffold, not a validation of the features.",
     "The Brier score covers only the current model against the constant base rate; no augmented model was scored.",
@@ -71,7 +97,7 @@
   ],
   "min_samples": 20,
   "model_uses_features": false,
-  "note": "0 scored, 1 pending, 0 off-season; features complete for 0 of 1 winter window(s).",
+  "note": "0 scored, 3 pending, 0 off-season; features complete for 2 of 3 winter window(s).",
   "pending_windows": [
     {
       "note": "Open window: no visit snapshot at/after window_end, so it is pending and not scored. Last-visit updates shown inside the window are observed, not a settled outcome.",
@@ -86,6 +112,18 @@
       ],
       "window_end": "2026-12-31T23:49:22.185404Z",
       "window_start": "2026-12-31T11:49:22.185404Z"
+    },
+    {
+      "note": "Open window: no visit snapshot at/after window_end, so it is pending and not scored. Last-visit updates shown inside the window are observed, not a settled outcome.",
+      "observed_last_visit_updates_in_window": [],
+      "window_end": "2027-01-01T06:33:29.237028Z",
+      "window_start": "2026-12-31T18:33:29.237028Z"
+    },
+    {
+      "note": "Open window: no visit snapshot at/after window_end, so it is pending and not scored. Last-visit updates shown inside the window are observed, not a settled outcome.",
+      "observed_last_visit_updates_in_window": [],
+      "window_end": "2027-01-01T07:50:10.459082Z",
+      "window_start": "2026-12-31T19:50:10.459082Z"
     }
   ],
   "rules": {
@@ -109,8 +147,8 @@
   },
   "score_set": {
     "off_season": 0,
-    "pending": 1,
-    "predictions": 1,
+    "pending": 3,
+    "predictions": 3,
     "scored": 0
   },
   "status": "insufficient_data",

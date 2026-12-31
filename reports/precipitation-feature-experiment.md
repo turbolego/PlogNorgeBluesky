@@ -1,6 +1,6 @@
 # Offline precipitation-feature experiment
 
-Generated: `2026-12-31T15:57:19.924579Z`  
+Generated: `2026-12-31T19:53:42.229255Z`  
 Status: **insufficient_data**  
 Minimum sample: 20 settled winter windows
 
@@ -15,9 +15,9 @@ The Brier score covers only the current model against the constant base rate; no
 
 | Metric | Value |
 | --- | --- |
-| Predictions | 1 |
+| Predictions | 3 |
 | Scored windows | 0 |
-| Pending windows | 1 |
+| Pending windows | 3 |
 | Off-season windows | 0 |
 | Brier — current model | — |
 | Brier — base rate | — |
@@ -26,7 +26,7 @@ The Brier score covers only the current model against the constant base rate; no
 | CI excludes zero | — |
 | Beats baseline (pre-set sample) | — |
 
-Features complete: 0 of 1 winter window(s); incomplete: 1.
+Features complete: 2 of 3 winter window(s); incomplete: 1.
 
 ## Time splits
 
@@ -43,21 +43,25 @@ No settled windows to split (0 scored).
 | Window start | Last plow | 6 h snowfall | 12 h snowfall | Since last plow | Complete | Missing reasons |
 | --- | --- | ---: | ---: | ---: | :---: | --- |
 | 2026-12-31T11:49:22.185404Z | 2026-12-19T12:06:09.717000Z | — | — | — | no | no_observations |
+| 2026-12-31T18:33:29.237028Z | 2026-12-19T12:06:09.717000Z | 0.000000 | 0.840000 | 5.250000 | yes | — |
+| 2026-12-31T19:50:10.459082Z | 2026-12-19T12:06:09.717000Z | 0.000000 | 0.700000 | 5.250000 | yes | — |
 
 ## Pending window detail
 
 These windows are not scored. Last-visit updates inside an open window are observed, but the window has no snapshot at/after its end, so it is pending and is never scored as zero.
 
 - `2026-12-31T11:49:22.185404Z` → `2026-12-31T23:49:22.185404Z`: 7 observed last-visit update(s) inside the open window; `2026-12-31T12:20:17.400000Z`, `2026-12-31T12:28:33.410000Z`, `2026-12-31T12:30:15.413000Z`, `2026-12-31T12:32:26.390000Z`, `2026-12-31T12:37:22.420000Z`, `2026-12-31T12:39:50.393000Z`, `2026-12-31T12:41:38.390000Z`
+- `2026-12-31T18:33:29.237028Z` → `2027-01-01T06:33:29.237028Z`: 0 observed last-visit update(s) inside the open window
+- `2026-12-31T19:50:10.459082Z` → `2027-01-01T07:50:10.459082Z`: 0 observed last-visit update(s) inside the open window
 
 ## Data snapshot
 
 | File | Exists | Entries | SHA-256 |
 | --- | :---: | ---: | --- |
-| `predictions` | yes | 1 | `77cf003a8790879bbe5a7b6c287a28168ecea4afc43af5d86a73c77a73793437` |
-| `visits` | yes | 6 | `dd6c8bd2f6bbca246eae4ac75b903b29ea93ebfa8f7de21f15e6a0e4e1bc2d46` |
+| `predictions` | yes | 3 | `5db641595f1a60fcb93152af9998aaf6bf9c97c5fece2f866bb877e5f122a619` |
+| `visits` | yes | 8 | `c8f7e8ee056b1c2c5375f264ea5c9702342539260ad0c328fcc90af4b4ff4915` |
 | `plow_history` | yes | 8 | `824cf399c71e9a465962ced88b292e355427f314c7fc8f4b753f76628b378751` |
-| `precipitation_log` | no | 0 | `—` |
+| `precipitation_log` | yes | 339 | `da6b05c84b0e1e1a461fa02250bed3d277f2d7557f0b1a67bde993d8e8a9b10c` |
 
 ## Rules applied
 
