@@ -120,6 +120,13 @@
     background: var(--blue-light); border-radius: 6px; font-size: .9rem;
   }
   .warn { color: var(--warn); }
+  .banner {
+    padding: 12px 16px; border-radius: 12px; margin: 0 0 16px;
+    border: 1px solid; font-size: .95rem;
+  }
+  .banner.good { background: color-mix(in srgb, var(--good) 16%, transparent); border-color: var(--good); color: var(--ink); }
+  .banner.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); border-color: var(--warn); color: var(--ink); }
+  .banner.info { background: color-mix(in srgb, var(--blue) 14%, transparent); border-color: var(--blue); color: var(--ink); }
   .footer {
     color: var(--muted); font-size: .82rem; margin-top: 24px;
     border-top: 1px solid var(--line); padding-top: 14px;
@@ -135,11 +142,19 @@
 </head>
 <body>
 <main>
+  <div class="banner warn">
+    <strong>Experimental.</strong> No settled prediction outcomes yet (0 scored, 1 pending); predictions are logged and scored when their window ends. Validation requires a full season (150 d scored span across Nov-Mar with at least 5 windows in each month) and a bootstrap 95% CI for the Brier difference that excludes zero.
+    Until the weather model beats the constant-rate baseline on a full season (Nov-Mar,
+    at least 5 windows in each month) with a 95% bootstrap CI
+    excluding zero (minimum 20 settled windows), treat this page as an
+    indicator of conditions, not a forecast.
+  </div>
+
   <header>
     <h1>🚜 Snowplow prediction — next 12 hours</h1>
     <p class="muted">
-      Bjerkehaugen 6, Lommedalen (Bærum) · generated 31. December 2026, 11:12 (local)
-      · window 31. December 2026, 11:12 → 31. December 2026, 23:12
+      Bjerkehaugen 6, Lommedalen (Bærum) · generated 31. December 2026, 12:49 (local)
+      · window 31. December 2026, 12:49 → 1. January 2027, 00:49
     </p>
   </header>
 
@@ -148,9 +163,9 @@
     <div class="probability">19%</div>
     <div class="meta">
       <span>Historical base rate (no weather): <strong>8.1%</strong>
-        (range 6.1%–10.0%)</span>
-      <span>Weather-adjusted: <strong>×2.3</strong></span>
-      <span>Last plow: <strong>19. December 2026, 13:06 (286.1 hours ago)</strong></span>
+        (range 3.6%–15.3%)</span>
+      <span>Weather-adjusted: <strong>×2.4</strong></span>
+      <span>Last plow: <strong>19. December 2026, 13:06 (287.7 hours ago)</strong></span>
       <span>Recent-status factor: <strong>1.00</strong></span>
     </div>
     <div class="legend">
@@ -158,18 +173,43 @@
       <span><span class="swatch-base"></span>Historical base rate (no weather)</span>
     </div>
     <div class="grid-wrap">
-      <svg class="chart" viewBox="0 0 880 400" role="img" aria-label="Cumulative probability of at least one plow over the next 12 hours: 19% at 12 hours."><line class="grid" x1="72" y1="336.0" x2="852" y2="336.0"/><text class="axis-label" x="60" y="340.0" text-anchor="end">0%</text><line class="grid" x1="72" y1="276.4" x2="852" y2="276.4"/><text class="axis-label" x="60" y="280.4" text-anchor="end">20%</text><line class="grid" x1="72" y1="216.8" x2="852" y2="216.8"/><text class="axis-label" x="60" y="220.8" text-anchor="end">40%</text><line class="grid" x1="72" y1="157.2" x2="852" y2="157.2"/><text class="axis-label" x="60" y="161.2" text-anchor="end">60%</text><line class="grid" x1="72" y1="97.6" x2="852" y2="97.6"/><text class="axis-label" x="60" y="101.6" text-anchor="end">80%</text><line class="grid" x1="72" y1="38.0" x2="852" y2="38.0"/><text class="axis-label" x="60" y="42.0" text-anchor="end">100%</text><line class="grid" x1="72.0" y1="38" x2="72.0" y2="336"/><text class="axis-label" x="72.0" y="360" text-anchor="middle">0h</text><line class="grid" x1="267.0" y1="38" x2="267.0" y2="336"/><text class="axis-label" x="267.0" y="360" text-anchor="middle">3h</text><line class="grid" x1="462.0" y1="38" x2="462.0" y2="336"/><text class="axis-label" x="462.0" y="360" text-anchor="middle">6h</text><line class="grid" x1="657.0" y1="38" x2="657.0" y2="336"/><text class="axis-label" x="657.0" y="360" text-anchor="middle">9h</text><line class="grid" x1="852.0" y1="38" x2="852.0" y2="336"/><text class="axis-label" x="852.0" y="360" text-anchor="middle">12h</text><text class="axis-title" x="462.0" y="382" text-anchor="middle">Hours ahead</text><text class="axis-title" transform="translate(18 187.0) rotate(-90)" text-anchor="middle">Cumulative chance of 1+ plow</text><path class="base-line" d="M 72.00 336.00 L 137.00 333.92 L 202.00 331.85 L 267.00 329.80 L 332.00 327.76 L 397.00 325.73 L 462.00 323.72 L 527.00 321.73 L 592.00 319.74 L 657.00 317.78 L 722.00 315.82 L 787.00 313.88 L 852.00 311.95"/><text class="series-label" x="80" y="304.0">Historical base rate: 8.1%</text><path class="area" d="M 72.00 336.00 L 137.00 326.22 L 202.00 316.76 L 267.00 308.79 L 332.00 306.62 L 397.00 299.93 L 462.00 297.82 L 527.00 295.74 L 592.00 288.37 L 657.00 286.06 L 722.00 284.06 L 787.00 282.09 L 852.00 279.83 L 852.00 336.00 L 72.00 336.00 Z"/><path class="data-line" d="M 72.00 336.00 L 137.00 326.22 L 202.00 316.76 L 267.00 308.79 L 332.00 306.62 L 397.00 299.93 L 462.00 297.82 L 527.00 295.74 L 592.00 288.37 L 657.00 286.06 L 722.00 284.06 L 787.00 282.09 L 852.00 279.83"/><circle class="marker" cx="852.0" cy="279.8" r="4.5"/><text class="marker-label" x="732.0" y="267.8" text-anchor="end">19% at 12 h</text></svg>
+      <svg class="chart" viewBox="0 0 880 400" role="img" aria-label="Cumulative probability of at least one plow over the next 12 hours: 19% at 12 hours."><line class="grid" x1="72" y1="336.0" x2="852" y2="336.0"/><text class="axis-label" x="60" y="340.0" text-anchor="end">0%</text><line class="grid" x1="72" y1="276.4" x2="852" y2="276.4"/><text class="axis-label" x="60" y="280.4" text-anchor="end">20%</text><line class="grid" x1="72" y1="216.8" x2="852" y2="216.8"/><text class="axis-label" x="60" y="220.8" text-anchor="end">40%</text><line class="grid" x1="72" y1="157.2" x2="852" y2="157.2"/><text class="axis-label" x="60" y="161.2" text-anchor="end">60%</text><line class="grid" x1="72" y1="97.6" x2="852" y2="97.6"/><text class="axis-label" x="60" y="101.6" text-anchor="end">80%</text><line class="grid" x1="72" y1="38.0" x2="852" y2="38.0"/><text class="axis-label" x="60" y="42.0" text-anchor="end">100%</text><line class="grid" x1="72.0" y1="38" x2="72.0" y2="336"/><text class="axis-label" x="72.0" y="360" text-anchor="middle">0h</text><line class="grid" x1="267.0" y1="38" x2="267.0" y2="336"/><text class="axis-label" x="267.0" y="360" text-anchor="middle">3h</text><line class="grid" x1="462.0" y1="38" x2="462.0" y2="336"/><text class="axis-label" x="462.0" y="360" text-anchor="middle">6h</text><line class="grid" x1="657.0" y1="38" x2="657.0" y2="336"/><text class="axis-label" x="657.0" y="360" text-anchor="middle">9h</text><line class="grid" x1="852.0" y1="38" x2="852.0" y2="336"/><text class="axis-label" x="852.0" y="360" text-anchor="middle">12h</text><text class="axis-title" x="462.0" y="382" text-anchor="middle">Hours ahead</text><text class="axis-title" transform="translate(18 187.0) rotate(-90)" text-anchor="middle">Cumulative chance of 1+ plow</text><path class="base-line" d="M 72.00 336.00 L 137.00 333.92 L 202.00 331.86 L 267.00 329.81 L 332.00 327.77 L 397.00 325.75 L 462.00 323.74 L 527.00 321.75 L 592.00 319.77 L 657.00 317.80 L 722.00 315.85 L 787.00 313.91 L 852.00 311.99"/><text class="series-label" x="80" y="304.0">Historical base rate: 8.1%</text><path class="area" d="M 72.00 336.00 L 137.00 334.67 L 202.00 326.20 L 267.00 316.76 L 332.00 309.83 L 397.00 307.65 L 462.00 305.48 L 527.00 303.34 L 592.00 300.89 L 657.00 298.47 L 722.00 295.71 L 787.00 289.78 L 852.00 278.27 L 852.00 336.00 L 72.00 336.00 Z"/><path class="data-line" d="M 72.00 336.00 L 137.00 334.67 L 202.00 326.20 L 267.00 316.76 L 332.00 309.83 L 397.00 307.65 L 462.00 305.48 L 527.00 303.34 L 592.00 300.89 L 657.00 298.47 L 722.00 295.71 L 787.00 289.78 L 852.00 278.27"/><circle class="marker" cx="852.0" cy="278.3" r="4.5"/><text class="marker-label" x="732.0" y="266.3" text-anchor="end">19% at 12 h</text></svg>
     </div>
     <p class="muted small" style="margin-top:10px">
       The solid curve is the cumulative chance of at least one plow by each hour;
       the dashed curve is what the historical base rate would give without weather.
-      The chart shows 12 hourly buckets starting with the current hour.
+      The chart shows 12 hourly buckets starting with the current hour. The current
+      hour is weighted by the remaining fraction of that hour in the probability;
+      full hours are weighted 1.00.
+    </p>
+  </section>
+
+  <section class="card">
+    <h2>Validation</h2>
+    <dl class="kv">
+      <dt>Status</dt><dd class="warn">Experimental</dd>
+      <dt>Settled windows</dt><dd>0 scored / 1 pending (minimum 20)</dd>
+      <dt>Brier — weather</dt><dd>—</dd>
+      <dt>Brier — constant rate</dt><dd>—</dd>
+      <dt>Brier diff (weather − base)</dt><dd>—</dd>
+      <dt>95% bootstrap CI</dt><dd>—</dd>
+      <dt>Scored span</dt><dd>0 d / 150 d full season</dd>
+      <dt>Windows per month (min 5)</dt><dd>Nov 0 · Dec 0 · Jan 0 · Feb 0 · Mar 0</dd>
+      <dt>Full season / CI excludes 0</dt><dd>No / —</dd>
+      <dt>Point estimate beats baseline?</dt><dd>—</dd>
+    </dl>
+    <p class="muted small">
+      Brier is the mean squared error of the 12-hour probability against the observed
+      outcome (0 is perfect, 0.25 is a constant 50%). The baseline is each prediction's
+      historical base rate. A point-estimate improvement is not enough: the page stays
+      experimental until the scored span is a full season and the bootstrap CI excludes
+      zero (minimum 20 settled windows).
     </p>
   </section>
 
   <section class="card">
     <h2>Forecast need by hour</h2>
-    <div class="grid-wrap"><svg class="chart bars" viewBox="0 0 880 230" role="img" aria-label="Forecast snow and ice need by hour, from 0 to 1."><line class="grid" x1="72" y1="172.0" x2="852" y2="172.0"/><text class="axis-label" x="60" y="176.0" text-anchor="end">0%</text><line class="grid" x1="72" y1="103.0" x2="852" y2="103.0"/><text class="axis-label" x="60" y="107.0" text-anchor="end">50%</text><line class="grid" x1="72" y1="34.0" x2="852" y2="34.0"/><text class="axis-label" x="60" y="38.0" text-anchor="end">100%</text><line class="reference" x1="72" y1="103.0" x2="852" y2="103.0"/><text class="series-label" x="76" y="97.0">0.5</text><rect class="bar" x="84.3" y="64.4" width="40.3" height="107.6" fill="#2563eb" stroke="#2563eb"/><text class="axis-label small" x="104.5" y="192" text-anchor="middle">11:00</text><rect class="bar" x="149.3" y="64.4" width="40.3" height="107.6" fill="#2563eb" stroke="#2563eb"/><text class="axis-label small" x="169.5" y="192" text-anchor="middle">12:00</text><rect class="bar" x="214.3" y="74.0" width="40.3" height="98.0" fill="#2563eb" stroke="#2563eb"/><text class="axis-label small" x="234.5" y="192" text-anchor="middle">13:00</text><rect class="bar" x="279.4" y="162.3" width="40.3" height="9.7" fill="#bfdbfe" stroke="#60a5fa"/><text class="axis-label small" x="299.5" y="192" text-anchor="middle">14:00</text><rect class="bar" x="344.4" y="83.7" width="40.3" height="88.3" fill="#2563eb" stroke="#2563eb"/><text class="axis-label small" x="364.5" y="192" text-anchor="middle">15:00</text><rect class="bar" x="409.4" y="162.3" width="40.3" height="9.7" fill="#bfdbfe" stroke="#60a5fa"/><text class="axis-label small" x="429.5" y="192" text-anchor="middle">16:00</text><rect class="bar" x="474.4" y="162.3" width="40.3" height="9.7" fill="#bfdbfe" stroke="#60a5fa"/><text class="axis-label small" x="494.5" y="192" text-anchor="middle">17:00</text><rect class="bar" x="539.4" y="74.0" width="40.3" height="98.0" fill="#2563eb" stroke="#2563eb"/><text class="axis-label small" x="559.5" y="192" text-anchor="middle">18:00</text><rect class="bar" x="604.4" y="152.7" width="40.3" height="19.3" fill="#bfdbfe" stroke="#60a5fa"/><text class="axis-label small" x="624.5" y="192" text-anchor="middle">19:00</text><rect class="bar" x="669.4" y="162.3" width="40.3" height="9.7" fill="#bfdbfe" stroke="#60a5fa"/><text class="axis-label small" x="689.5" y="192" text-anchor="middle">20:00</text><rect class="bar" x="734.4" y="162.3" width="40.3" height="9.7" fill="#bfdbfe" stroke="#60a5fa"/><text class="axis-label small" x="754.5" y="192" text-anchor="middle">21:00</text><rect class="bar" x="799.4" y="152.7" width="40.3" height="19.3" fill="#bfdbfe" stroke="#60a5fa"/><text class="axis-label small" x="819.5" y="192" text-anchor="middle">22:00</text><text class="axis-title" x="462.0" y="214" text-anchor="middle">Hour (local time; 0 h = current hour)</text></svg></div>
+    <div class="grid-wrap"><svg class="chart bars" viewBox="0 0 880 230" role="img" aria-label="Forecast snow and ice need by hour, from 0 to 1."><line class="grid" x1="72" y1="172.0" x2="852" y2="172.0"/><text class="axis-label" x="60" y="176.0" text-anchor="end">0%</text><line class="grid" x1="72" y1="103.0" x2="852" y2="103.0"/><text class="axis-label" x="60" y="107.0" text-anchor="end">50%</text><line class="grid" x1="72" y1="34.0" x2="852" y2="34.0"/><text class="axis-label" x="60" y="38.0" text-anchor="end">100%</text><line class="reference" x1="72" y1="103.0" x2="852" y2="103.0"/><text class="series-label" x="76" y="97.0">0.5</text><rect class="bar" x="84.3" y="83.7" width="40.3" height="88.3" fill="#2563eb" stroke="#2563eb"/><text class="axis-label small" x="104.5" y="192" text-anchor="middle">12:00</text><rect class="bar" x="149.3" y="74.0" width="40.3" height="98.0" fill="#2563eb" stroke="#2563eb"/><text class="axis-label small" x="169.5" y="192" text-anchor="middle">13:00</text><rect class="bar" x="214.3" y="64.4" width="40.3" height="107.6" fill="#2563eb" stroke="#2563eb"/><text class="axis-label small" x="234.5" y="192" text-anchor="middle">14:00</text><rect class="bar" x="279.4" y="83.7" width="40.3" height="88.3" fill="#2563eb" stroke="#2563eb"/><text class="axis-label small" x="299.5" y="192" text-anchor="middle">15:00</text><rect class="bar" x="344.4" y="162.3" width="40.3" height="9.7" fill="#bfdbfe" stroke="#60a5fa"/><text class="axis-label small" x="364.5" y="192" text-anchor="middle">16:00</text><rect class="bar" x="409.4" y="162.3" width="40.3" height="9.7" fill="#bfdbfe" stroke="#60a5fa"/><text class="axis-label small" x="429.5" y="192" text-anchor="middle">17:00</text><rect class="bar" x="474.4" y="162.3" width="40.3" height="9.7" fill="#bfdbfe" stroke="#60a5fa"/><text class="axis-label small" x="494.5" y="192" text-anchor="middle">18:00</text><rect class="bar" x="539.4" y="152.7" width="40.3" height="19.3" fill="#bfdbfe" stroke="#60a5fa"/><text class="axis-label small" x="559.5" y="192" text-anchor="middle">19:00</text><rect class="bar" x="604.4" y="152.7" width="40.3" height="19.3" fill="#bfdbfe" stroke="#60a5fa"/><text class="axis-label small" x="624.5" y="192" text-anchor="middle">20:00</text><rect class="bar" x="669.4" y="143.0" width="40.3" height="29.0" fill="#60a5fa" stroke="#2563eb"/><text class="axis-label small" x="689.5" y="192" text-anchor="middle">21:00</text><rect class="bar" x="734.4" y="89.2" width="40.3" height="82.8" fill="#2563eb" stroke="#2563eb"/><text class="axis-label small" x="754.5" y="192" text-anchor="middle">22:00</text><rect class="bar" x="799.4" y="40.9" width="40.3" height="131.1" fill="#1e3a8a" stroke="#1e3a8a"/><text class="axis-label small" x="819.5" y="192" text-anchor="middle">23:00</text><text class="axis-title" x="462.0" y="214" text-anchor="middle">Hour (local time; 0 h = current hour)</text></svg></div>
     <p class="muted small">
       0 = no plow need, 1 = strong snow/ice need. The bars use the same hourly
       weather score as the probability model. Bars with no precipitation data are grey.
@@ -180,9 +220,9 @@
     <h2>Hourly forecast</h2>
     <table>
       <thead>
-        <tr><th>Hour (local)</th><th>MET symbol</th><th>Condition</th><th>Precip</th><th>Temp</th><th>Score</th></tr>
+        <tr><th>Hour (local)</th><th>MET symbol</th><th>Condition</th><th>Precip</th><th>Temp</th><th>Score</th><th>Wt</th></tr>
       </thead>
-      <tbody><tr><td>11:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.40 mm</td><td>-0.6 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:78.0%"></span></span><span class="score-value">0.78</span></span></td></tr><tr><td>12:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.40 mm</td><td>-0.5 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:78.0%"></span></span><span class="score-value">0.78</span></span></td></tr><tr><td>13:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.30 mm</td><td>-0.4 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:71.0%"></span></span><span class="score-value">0.71</span></span></td></tr><tr><td>14:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.10 mm</td><td>-0.2 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:7.0%"></span></span><span class="score-value">0.07</span></span></td></tr><tr><td>15:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.20 mm</td><td>-0.2 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:64.0%"></span></span><span class="score-value">0.64</span></span></td></tr><tr><td>16:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.10 mm</td><td>-0.3 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:7.0%"></span></span><span class="score-value">0.07</span></span></td></tr><tr><td>17:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.10 mm</td><td>-0.1 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:7.0%"></span></span><span class="score-value">0.07</span></span></td></tr><tr><td>18:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.30 mm</td><td>0.0 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:71.0%"></span></span><span class="score-value">0.71</span></span></td></tr><tr><td>19:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.20 mm</td><td>0.1 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:14.0%"></span></span><span class="score-value">0.14</span></span></td></tr><tr><td>20:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.10 mm</td><td>0.1 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:7.0%"></span></span><span class="score-value">0.07</span></span></td></tr><tr><td>21:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.10 mm</td><td>0.2 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:7.0%"></span></span><span class="score-value">0.07</span></span></td></tr><tr><td>22:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.20 mm</td><td>0.2 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:14.0%"></span></span><span class="score-value">0.14</span></span></td></tr></tbody>
+      <tbody><tr><td>12:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.20 mm</td><td>-0.3 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:64.0%"></span></span><span class="score-value">0.64</span></span></td><td>0.18</td></tr><tr><td>13:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.30 mm</td><td>-0.2 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:71.0%"></span></span><span class="score-value">0.71</span></span></td><td>1.00</td></tr><tr><td>14:00</td><td><code>snow</code></td><td>snow</td><td>0.40 mm</td><td>-0.1 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:78.0%"></span></span><span class="score-value">0.78</span></span></td><td>1.00</td></tr><tr><td>15:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.20 mm</td><td>-0.1 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:64.0%"></span></span><span class="score-value">0.64</span></span></td><td>1.00</td></tr><tr><td>16:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.10 mm</td><td>-0.1 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:7.0%"></span></span><span class="score-value">0.07</span></span></td><td>1.00</td></tr><tr><td>17:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.10 mm</td><td>-0.1 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:7.0%"></span></span><span class="score-value">0.07</span></span></td><td>1.00</td></tr><tr><td>18:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.10 mm</td><td>0.0 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:7.0%"></span></span><span class="score-value">0.07</span></span></td><td>1.00</td></tr><tr><td>19:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.20 mm</td><td>0.1 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:14.0%"></span></span><span class="score-value">0.14</span></span></td><td>1.00</td></tr><tr><td>20:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.20 mm</td><td>0.2 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:14.0%"></span></span><span class="score-value">0.14</span></span></td><td>1.00</td></tr><tr><td>21:00</td><td><code>lightsnow</code></td><td>snow</td><td>0.30 mm</td><td>0.2 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:21.0%"></span></span><span class="score-value">0.21</span></span></td><td>1.00</td></tr><tr><td>22:00</td><td><code>snow</code></td><td>snow</td><td>0.50 mm</td><td>0.3 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:60.0%"></span></span><span class="score-value">0.60</span></span></td><td>1.00</td></tr><tr><td>23:00</td><td><code>heavysnow</code></td><td>snow</td><td>1.60 mm</td><td>0.4 °C</td><td><span class="score"><span class="score-track"><span class="score-fill" style="width:95.0%"></span></span><span class="score-value">0.95</span></span></td><td>1.00</td></tr></tbody>
     </table>
     <p class="muted small">
       Precipitation is mm of water equivalent per hour; temperature is 2 m air
@@ -196,7 +236,7 @@
       <dl class="kv">
         <dt>Segments within range</dt><dd>7</dd>
         <dt>Colours</dt><dd>7 red</dd>
-        <dt>Last plow</dt><dd>19. December 2026, 13:06 (286.1 hours ago)</dd>
+        <dt>Last plow</dt><dd>19. December 2026, 13:06 (287.7 hours ago)</dd>
         <dt>Oldest last visit</dt><dd>19. December 2026, 12:51</dd>
         <dt>Map</dt><dd><a href="https://mobiwinqa.bmsystem.se/PlogNorge/baerum?groupId=80" rel="noopener">Open in PlogNorge</a></dd>
       </dl>
@@ -213,11 +253,12 @@
       <h2>Forecast used</h2>
       <dl class="kv">
         <dt>Source</dt><dd>MET Norway Locationforecast 2.0 (yr.no data)</dd>
-        <dt>Fetched (UTC)</dt><dd>2026-12-31 10:12:40Z</dd>
-        <dt>Peak weather score</dt><dd><strong>0.78</strong></dd>
-        <dt>Snow water equivalent</dt><dd>2.5 mm</dd>
-        <dt>Precip (all hours)</dt><dd>2.5 mm</dd>
-        <dt>Lowest air temp</dt><dd>-0.6 °C</dd>
+        <dt>Fetched (UTC)</dt><dd>2026-12-31 11:49:22Z</dd>
+        <dt>Peak weather score</dt><dd><strong>0.95</strong></dd>
+        <dt>Snow water equivalent</dt><dd>4.2 mm</dd>
+        <dt>Forecast snow since last plow</dt><dd>4.2 mm forecast</dd>
+        <dt>Precip (all hours)</dt><dd>4.2 mm</dd>
+        <dt>Lowest air temp</dt><dd>-0.3 °C</dd>
         <dt>Data completeness</dt><dd class="">ok (12/12 h with precipitation data)</dd>
       </dl>
       <p class="muted small">
@@ -228,23 +269,45 @@
   </div>
 
   <section class="card">
+    <h2>Data freshness</h2>
+    <dl class="kv">
+      <dt>PlogNorge source</dt><dd>mobiwinqa.bmsystem.se</dd>
+      <dt>Fetched (UTC)</dt><dd>31. December 2026, 12:49</dd>
+      <dt>Last visit</dt><dd>19. December 2026, 13:06 (287.7 h ago)</dd>
+      <dt>Visits returned</dt><dd>1886</dd>
+    </dl>
+    <p class="muted small">
+       The last PlogNorge visit is more than 24 h old; if snow is forecast, confirm the feed is updating before trusting the base rate. The configured PlogNorge host contains 'qa' — verify it is the production feed.
+    </p>
+  </section>
+
+  <section class="card">
     <h2>How the number is estimated</h2>
     <p>
       The model combines a historical base rate with a weather-driven hourly hazard.
       For each hour <em>i</em>:
     </p>
     <div class="formula">P(1+ plow within 12 h) = 1 − exp(−Σ λ<sub>i</sub>)
-λ<sub>i</sub> = μ · exp(β · S<sub>i</sub>) · f<sub>recent</sub></div>
+λ<sub>i</sub> = μ · exp(β · S<sub>i</sub>) · f<sub>recent</sub> / mean(exp(β · S<sub>history</sub>)) · w<sub>i</sub></div>
     <ul>
       <li><strong>μ (base rate)</strong> = 8 plow events /
-        1141 h of PlogNorge history =
-        0.00701 events/h
-        (8.1% per 12 h; sensitivity range 6.1%–10.0%).</li>
+        1143 h of PlogNorge history =
+        0.00700 events/h
+        (8.1% per 12 h; exact Poisson 95% sensitivity range
+        3.6%–15.3%; Nov–Mar winter exposure
+        when available).</li>
       <li><strong>S<sub>i</sub></strong> = hourly 0–1 snow/ice score from MET:
         precipitation amount and probability, temperature (snow vs rain vs mixed),
         and a wind hazard term.</li>
       <li><strong>β = 2.0</strong> is a prior multiplier on the weather score,
         not a fitted coefficient; it will be re-fitted once more observations exist.</li>
+      <li><strong>Weather normalization</strong> = mean(exp(β · S<sub>history</sub>)) over
+        past forecast scores. Dividing by it makes dry hours fall below the all-weather
+        base rate instead of only raising the forecast; with no score history yet the
+        divisor is 1.00.</li>
+      <li><strong>w<sub>i</sub></strong> = 1 for full hours; the current (partly elapsed)
+        hour is weighted by its remaining fraction, so the elapsed part is not counted as
+        full exposure.</li>
       <li><strong>f<sub>recent</sub></strong> = 1.00 (a mild downgrade after a very recent plow in dry/mild weather).</li>
       <li>Forecast data: 12/12 hours with precipitation data
         (ok). Unknown hours are filled with the mean known score
@@ -260,28 +323,38 @@
       promise that a crew will run. The PlogNorge data can also lag or be absent.
     </p>
     <h3>Reasons</h3>
-    <ul><li>8 plow event(s) in 1141 h of history (base rate 8.1% per 12 h)</li><li>peak weather score 0.78 with beta=2.0</li><li>recent-status factor 1.00</li><li>12/12 hours with precipitation data</li></ul>
+    <ul><li>8 plow event(s) in 1143 h of history (base rate 8.1% per 12 h; exact Poisson 95%)</li><li>peak weather score 0.95 with beta=2.0</li><li>recent-status factor 1.00</li><li>12/12 hours with precipitation data</li><li>weather normalization 1.00 (no forecast history)</li><li>current hour weighted 0.18 (partially elapsed)</li><li>forecast snow since last plow 4.2 mm (observed snow depth/past precipitation is not in the current data sources)</li></ul>
   </section>
 
   <section class="card">
     <h2>Data and method notes</h2>
     <ul>
-      <li>History: 10 PlogNorge snapshots,
-        8 derived events, 1141 h exposure.
+      <li>History: 11 PlogNorge snapshots
+        (git backfill + visits log), 8 derived events,
+        1143 h exposure (Nov–Mar winter when available).
         Backfilled from the git history of <code>plowbot_state.json</code> (v1 timestamp states);
-        the current snapshot is appended by the scheduled workflow.</li>
+        bot/predictor fetches are appended to <code>data/visits.jsonl</code>.</li>
+      <li>Logs/backtest: <code>data/visits.jsonl</code> (bot/predictor fetches),
+        <code>data/forecast_log.jsonl</code> (hourly scores),
+        <code>data/predictions.jsonl</code> (12 h predictions), and
+        <code>data/scores.json</code> (Brier vs the constant-rate baseline). Each prediction
+        is scored once its window ends; until the weather model beats it on at least
+        20 settled windows the page is experimental.</li>
       <li>Current status: PlogNorge (Mobiwin/BM System) status group
         80.</li>
       <li>Weather: MET Norway Locationforecast 2.0 via api.met.no (yr.no data),
         CC BY 4.0. Request sent with a identifying User-Agent and caching/throttling
         respected by the scheduled cadence (one 12 h request).</li>
-      <li>Machine-readable output: <a href="data/prediction.json">data/prediction.json</a>;
-        history: <a href="data/plow_history.json">data/plow_history.json</a>.</li>
+      <li>Limitations: observed snow depth and past precipitation are not in the current
+        data sources, so the forecast-since-last-plow field covers only MET snow in the
+        window; precipitation is water equivalent, not snow depth. Machine-readable output:
+        <a href="data/prediction.json">data/prediction.json</a>; history:
+        <a href="data/plow_history.json">data/plow_history.json</a> (git backfill).</li>
     </ul>
   </section>
 
   <footer class="footer">
-    Generated 31. December 2026, 11:12 (local) by the scheduled GitHub Action
+    Generated 31. December 2026, 12:49 (local) by the scheduled GitHub Action
     (every 12 hours). This page is a probabilistic estimate, not a guarantee of
     plow activity. Source: Bjerkehaugen 6, Lommedalen (Bærum); weather:
     MET Norway / yr.no. <a href="https://github.com/turbolego/PlogNorgeBluesky">Repository</a> ·
