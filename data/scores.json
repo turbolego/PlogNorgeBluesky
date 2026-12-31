@@ -1,0 +1,10 @@
+{
+  "status": "insufficient_data",
+  "scored": 0,
+  "pending": 0,
+  "min_samples": 20,
+  "brier_weather": null,
+  "brier_baseline": null,
+  "beats_baseline": null,
+  "note": "No settled prediction outcomes yet; predictions and visits are logged by the scheduled workflows."
+}

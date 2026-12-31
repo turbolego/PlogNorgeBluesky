@@ -65,10 +65,10 @@ jobs:
           # If no Bluesky secrets are set, run a dry-run so the job
           # still succeeds and logs the would-be post.
           if [ -n "$BSKY_HANDLE" ] && [ -n "$BSKY_PASSWORD" ]; then
-            python plowbot.py $FORCE
+            python plowbot.py --log-visits $FORCE
           else
             echo "No BSKY_HANDLE/BSKY_PASSWORD secrets set; dry-run only."
-            python plowbot.py --dry-run $FORCE
+            python plowbot.py --dry-run --log-visits $FORCE
           fi
 
       - name: Commit updated map + state to main (triggers GitHub Pages)
@@ -77,10 +77,10 @@ jobs:
           STATE=$(python -c "from config import load_config; print(load_config().state_file)")
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add "$MAP" "$STATE"
+          git add "$MAP" "$STATE" data/visits.jsonl
           if git diff --cached --quiet; then
-            echo "No changes to $MAP / $STATE — skipping commit."
+            echo "No changes to map/state/visits log — skipping commit."
           else
-            git commit -m "Update $MAP and $STATE (auto)"
+            git commit -m "Update $MAP, $STATE and visits log (auto)"
             git push origin main
           fi

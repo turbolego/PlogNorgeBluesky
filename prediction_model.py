@@ -88,7 +88,7 @@ def hourly_score(step: Mapping[str, Any]) -> dict[str, Any]:
     if precip > 0 and temp > 4.0:
         raw *= 0.2  # rain above ~4 C is not a plow trigger by itself
     if (wind or 0.0) >= 15.0:
-        raw = min(1.0, raw + 0.1)  # hazard/constraint note, not extra plow need
+        raw = min(1.0, raw + 0.1)  # small wind hazard term added to the score
 
     if snow_like:
         condition = "snow" if not mixed else "mixed"
@@ -152,6 +152,20 @@ def forecast_hours(
                 "condition": "unknown",
             }
         )
+    # Weight the bucket that contains `now` by the part of the hour still
+    # remaining; later buckets are full hours. This avoids counting the
+    # already-elapsed part of the current hour as full exposure.
+    now_utc = parse_iso(now.isoformat()) if isinstance(now, str) else now.astimezone(timezone.utc)
+    for index, bucket in enumerate(buckets):
+        if index != 0:
+            bucket["weight"] = 1.0
+            continue
+        start = parse_iso(bucket["time"])
+        end = start + timedelta(hours=1)
+        if start <= now_utc < end:
+            bucket["weight"] = round((end - now_utc).total_seconds() / 3600.0, 6)
+        else:
+            bucket["weight"] = 1.0
     return buckets[:window_hours]
 
 
@@ -192,14 +206,105 @@ def iso_z(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def historical_base_rate(snapshots: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _gammainc_lower(a: float, x: float) -> float:
+    """Regularized lower incomplete gamma P(a, x) (Numerical Recipes style)."""
+    if x <= 0.0:
+        return 0.0
+    log_gln = math.lgamma(a)
+    if x < a + 1.0:
+        # Series expansion.
+        ap = a
+        term = 1.0 / a
+        total = term
+        for _ in range(1000):
+            ap += 1.0
+            term *= x / ap
+            total += term
+            if abs(term) < abs(total) * 1e-15:
+                break
+        return total * math.exp(-x + a * math.log(x) - log_gln)
+    # Continued fraction for Q = 1 - P.
+    tiny = 1e-300
+    b = x + 1.0 - a
+    c = 1.0 / tiny
+    d = 1.0 / b
+    h = d
+    for index in range(1, 1000):
+        an = -index * (index - a)
+        b += 2.0
+        d = an * d + b
+        if abs(d) < tiny:
+            d = tiny
+        c = b + an / c
+        if abs(c) < tiny:
+            c = tiny
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < 1e-15:
+            break
+    q = math.exp(-x + a * math.log(x) - log_gln) * h
+    return 1.0 - q
+
+
+def _gamma_quantile(p: float, shape: float) -> float:
+    """Quantile of Gamma(shape, scale=1) by bisection on the regularized gamma."""
+    if not 0.0 < p < 1.0:
+        raise ValueError("p must be between 0 and 1")
+    if shape <= 0:
+        raise ValueError("shape must be positive")
+    low, high = 0.0, max(1.0, shape)
+    while _gammainc_lower(shape, high) < p:
+        high *= 2.0
+        if high > 1e12:
+            break
+    for _ in range(200):
+        middle = (low + high) / 2.0
+        if _gammainc_lower(shape, middle) < p:
+            low = middle
+        else:
+            high = middle
+    return (low + high) / 2.0
+
+
+def poisson_rate_ci(
+    events: int, exposure_hours: float, confidence: float = 0.95
+) -> tuple[float, float]:
+    """Exact Poisson confidence interval for an event rate (Garwood/chi-square).
+
+    Returns (low, high) events per hour. For 0 events the lower bound is 0.
+    """
+    if exposure_hours <= 0:
+        raise ValueError("exposure_hours must be positive")
+    if events < 0:
+        raise ValueError("events must be non-negative")
+    alpha = 1.0 - confidence
+    low = 0.0 if events == 0 else _gamma_quantile(alpha / 2.0, events) / exposure_hours
+    high = _gamma_quantile(1.0 - alpha / 2.0, events + 1) / exposure_hours
+    return low, high
+
+
+def historical_base_rate(
+    snapshots: Sequence[Mapping[str, Any]],
+    winter_only: bool = True,
+) -> dict[str, Any]:
     """Estimate the historical P(1+ plow in 12 h) from last-visit snapshots.
 
     Exposure runs from the oldest recorded last-visit (the baseline plow before
     the first snapshot) to the last snapshot, so dry periods count as no-event
     exposure. Events are per-transition increases in any segment's last visit.
+    By default only Nov-Mar snapshots enter the rate (the plow season); set
+    winter_only=False to include every snapshot.
     """
     ordered = sorted(snapshots, key=lambda snap: parse_iso(snap["timestamp"]))
+    if winter_only:
+        winter = [
+            snap
+            for snap in ordered
+            if parse_iso(snap["timestamp"]).month in (11, 12, 1, 2, 3)
+        ]
+        if len(winter) >= 2:
+            ordered = winter
     if not ordered:
         return {
             "snapshots": 0,
@@ -210,6 +315,7 @@ def historical_base_rate(snapshots: Sequence[Mapping[str, Any]]) -> dict[str, An
             "probability_12h_range": [0.0, 0.0],
             "usable": False,
             "note": "no history",
+            "ci_method": "not available",
         }
 
     events = derive_events(ordered)
@@ -222,11 +328,15 @@ def historical_base_rate(snapshots: Sequence[Mapping[str, Any]]) -> dict[str, An
     rate = len(events) / exposure_hours if exposure_hours > 0 else 0.0
     prob_12h = 1.0 - math.exp(-rate * 12.0) if rate > 0 else 0.0
 
-    # Poisson-style sensitivity: +/- 2 events around the observation.
-    low_rate = max(0.0, len(events) - 2) / exposure_hours if exposure_hours > 0 else 0.0
-    high_rate = (len(events) + 2) / exposure_hours if exposure_hours > 0 else 0.0
-    low = 1.0 - math.exp(-low_rate * 12.0) if low_rate > 0 else 0.0
-    high = 1.0 - math.exp(-high_rate * 12.0) if high_rate > 0 else 0.0
+    # Exact Poisson (Garwood) 95% CI for the rate; transform to 12 h.
+    if exposure_hours > 0:
+        low_rate, high_rate = poisson_rate_ci(len(events), exposure_hours)
+        low = 1.0 - math.exp(-low_rate * 12.0)
+        high = 1.0 - math.exp(-high_rate * 12.0)
+        ci_method = "exact Poisson 95%"
+    else:
+        low = high = 0.0
+        ci_method = "not available"
 
     return {
         "snapshots": len(ordered),
@@ -236,6 +346,7 @@ def historical_base_rate(snapshots: Sequence[Mapping[str, Any]]) -> dict[str, An
         "rate_per_hour": rate,
         "probability_12h": prob_12h,
         "probability_12h_range": [low, high],
+        "ci_method": ci_method,
         "usable": exposure_hours > 0 and len(ordered) > 1,
         "note": (
             f"{len(events)} plow event(s) in {exposure_hours:.0f} h; "
@@ -263,12 +374,18 @@ def predict(
     now: datetime,
     beta: float = DEFAULT_BETA,
     hours_since_last_plow: float | None = None,
+    weather_score_history: Sequence[float] | None = None,
+    snow_since_last_plow_mm: float | None = None,
 ) -> dict[str, Any]:
     """Estimate P(1+ plow in the next 12 h) and the hourly cumulative curve.
 
-    Hourly hazard: lambda_i = mu * exp(beta * score_i) * recent_factor, where
-    mu is the historical event rate per hour. The cumulative probability is
-    1 - exp(-sum(lambda)). beta is a prior, not a fitted coefficient.
+    Hourly hazard: lambda_i = mu * exp(beta * score_i) * recent_factor *
+    weather_normalization * hour_weight, where mu is the historical event rate
+    per hour and weather_normalization is the historical mean of
+    exp(beta*score). Dividing by it makes dry hours fall below the all-weather
+    base rate instead of only raising the forecast. The cumulative probability
+    is 1 - exp(-sum(lambda)). beta is a prior, not a fitted coefficient.
+    An empty forecast raises ValueError.
     """
     now = parse_iso(now.isoformat()) if isinstance(now, str) else now.astimezone(timezone.utc)
     base = historical_base_rate(snapshots)
@@ -282,6 +399,9 @@ def predict(
         history_note = f"no usable history; using prior {DEFAULT_BASE_RATE_12H:.0%} per 12 h"
 
     buckets = list(hours)[:DEFAULT_WINDOW_HOURS]
+    if not buckets:
+        raise ValueError("forecast contains no hours")
+    weights = [max(0.0, min(1.0, float(hour.get("weight", 1.0)))) for hour in buckets]
     known = [float(h["score"]) for h in buckets if not h.get("unknown") and h.get("score") is not None]
     fill = sum(known) / len(known) if known else 0.0
     unknown_count = sum(1 for h in buckets if h.get("unknown"))
@@ -295,32 +415,57 @@ def predict(
         completeness = "ok"
         effective = [float(h["score"]) for h in buckets]
 
+    if weather_score_history:
+        history_scores = [float(score) for score in weather_score_history]
+        mean_multiplier = sum(math.exp(beta * score) for score in history_scores) / len(history_scores)
+        if not math.isfinite(mean_multiplier) or mean_multiplier <= 0:
+            mean_multiplier = 1.0
+    else:
+        mean_multiplier = 1.0
+
     max_score = max(effective) if effective else 0.0
     factor = recent_status_factor(hours_since_last_plow, max_score)
 
     hazards: list[float] = []
     cumulative: list[dict[str, Any]] = []
     running = 0.0
-    for index, (hour, score) in enumerate(zip(buckets, effective), start=1):
-        hazard = rate * math.exp(beta * score) * factor
+    for index, (hour, score, weight) in enumerate(zip(buckets, effective, weights), start=1):
+        hazard = rate * math.exp(beta * score) * factor / mean_multiplier * weight
         hazards.append(hazard)
         running += hazard
-        cumulative.append({"hour": index, "probability": 1.0 - math.exp(-running)})
+        cumulative.append(
+            {"hour": index, "probability": 1.0 - math.exp(-running), "weight": weight}
+        )
 
     probability_12h = cumulative[-1]["probability"] if cumulative else 0.0
     weather_ratio = probability_12h / base_prob if base_prob > 0 else None
 
     reasons = [
         f"{base['events']} plow event(s) in {base['exposure_hours']:.0f} h of history "
-        f"(base rate {base_prob:.1%} per 12 h)",
+        f"(base rate {base_prob:.1%} per 12 h; {base.get('ci_method', 'exact Poisson 95%')})",
         f"peak weather score {max_score:.2f} with beta={beta:.1f}",
         f"recent-status factor {factor:.2f}",
         f"{len(buckets) - unknown_count}/{len(buckets)} hours with precipitation data",
     ]
+    if abs(mean_multiplier - 1.0) > 1e-12:
+        reasons.append(
+            f"weather normalization x{mean_multiplier:.2f} "
+            "(historical mean exp(beta*score))"
+        )
+    else:
+        reasons.append("weather normalization 1.00 (no historical score history yet)")
+    if weights and weights[0] < 1.0 - 1e-9:
+        reasons.append(f"current hour weighted {weights[0]:.2f} (partially elapsed)")
     if unknown_count > MAX_UNKNOWN_FILL:
         reasons.append("more than 3 unknown hours: using the base rate for those hours")
     elif unknown_count:
         reasons.append(f"unknown hours filled with the mean known score ({fill:.2f})")
+    if snow_since_last_plow_mm is not None:
+        reasons.append(
+            "forecast snow since last plow "
+            f"{snow_since_last_plow_mm:.1f} mm "
+            "(observed snow depth/past precipitation is not in the current data sources)"
+        )
 
     return {
         "probability_12h": probability_12h,
@@ -330,10 +475,12 @@ def predict(
         "history_note": history_note,
         "beta": beta,
         "recent_factor": factor,
+        "weather_normalization": mean_multiplier,
         "weather_ratio": weather_ratio,
         "max_score": max_score,
         "unknown_hours": unknown_count,
         "data_completeness": completeness,
         "hours_since_last_plow": hours_since_last_plow,
+        "snow_since_last_plow_mm": snow_since_last_plow_mm,
         "reasons": reasons,
     }

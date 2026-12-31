@@ -34,6 +34,9 @@ jobs:
       - name: Compile-check prediction code
         run: python -m py_compile prediction.py prediction_model.py prediction_render.py
 
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+
       - name: Build prediction page
         run: python prediction.py
 
@@ -41,7 +44,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add prediction.html data/prediction.json data/plow_history.json
+          git add prediction.html data/prediction.json data/plow_history.json data/visits.jsonl data/forecast_log.jsonl data/predictions.jsonl data/scores.json
           if git diff --cached --quiet; then
             echo "No prediction changes to commit."
             exit 0

@@ -350,5 +350,109 @@ class HistoryAppendTests(unittest.TestCase):
         self.assertEqual(history["snapshots"][-1]["timestamp"], "2026-12-31T10:45:00Z")
 
 
+def _event_snapshots() -> list[dict]:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    return [
+        {
+            "timestamp": (start + timedelta(hours=100 * index)).isoformat().replace("+00:00", "Z"),
+            "last_visit": {
+                "1": (start + timedelta(hours=100 * index)).isoformat().replace("+00:00", "Z")
+            },
+        }
+        for index in range(9)
+    ]
+
+
+class ReviewFixTests(unittest.TestCase):
+    def test_exact_poisson_ci_matches_reference(self):
+        low, high = model.poisson_rate_ci(8, 1141.1)
+        self.assertAlmostEqual(low, 0.003026756793224522, places=12)
+        self.assertAlmostEqual(high, 0.013814029638237938, places=12)
+        self.assertAlmostEqual(1 - 2.718281828459045 ** (-low * 12), 0.035669384968627926, places=12)
+        self.assertAlmostEqual(1 - 2.718281828459045 ** (-high * 12), 0.15275752961613787, places=12)
+
+    def test_partial_current_hour_is_weighted(self):
+        start = datetime(2026, 12, 31, 10, 0, tzinfo=UTC)
+        series = [
+            step((start + timedelta(hours=index)).isoformat().replace("+00:00", "Z"),
+                 precip=1.0, temp=0.0, symbol="snow")
+            for index in range(3)
+        ]
+        buckets = model.forecast_hours(series, start + timedelta(minutes=30), 3)
+        self.assertAlmostEqual(buckets[0]["weight"], 0.5, places=6)
+        self.assertEqual(buckets[1]["weight"], 1.0)
+        self.assertEqual(buckets[2]["weight"], 1.0)
+
+    def test_empty_forecast_raises(self):
+        with self.assertRaises(ValueError):
+            model.predict(_event_snapshots(), [], datetime(2026, 12, 31, tzinfo=UTC))
+
+    def test_weather_normalization_dry_hour_falls_below_base(self):
+        snapshots = _event_snapshots()
+        hours = hours_for("2026-03-01T00:00:00Z", 12,
+                          now=datetime(2026, 3, 1, tzinfo=UTC),
+                          precip=0.0, temp=0.0, symbol="clear", wind=1.0)
+        with_history = model.predict(
+            snapshots, hours, datetime(2026, 3, 1, tzinfo=UTC),
+            weather_score_history=[0.0] * 12 + [1.0] * 12,
+        )
+        without_history = model.predict(snapshots, hours, datetime(2026, 3, 1, tzinfo=UTC))
+        base = with_history["base_rate"]["probability_12h"]
+        self.assertLess(with_history["probability_12h"], base)
+        self.assertAlmostEqual(without_history["probability_12h"], base, places=12)
+        self.assertGreater(with_history["weather_normalization"], 1.0)
+
+    def test_winter_only_excludes_summer_events(self):
+        winter = [
+            {"timestamp": "2026-01-01T00:00:00Z", "last_visit": {"1": "2025-12-01T00:00:00Z"}},
+            {"timestamp": "2026-01-02T00:00:00Z", "last_visit": {"1": "2025-12-01T00:00:00Z"}},
+        ]
+        summer = [{"timestamp": "2026-07-01T00:00:00Z", "last_visit": {"1": "2026-06-01T00:00:00Z"}}]
+        winter_only = model.historical_base_rate(winter + summer, winter_only=True)
+        all_weather = model.historical_base_rate(winter + summer, winter_only=False)
+        self.assertEqual(winter_only["events"], 0)
+        self.assertEqual(all_weather["events"], 1)
+
+    def test_combined_history_deduplicates_and_includes_log(self):
+        import validation
+
+        git = {"snapshots": [
+            {"timestamp": "2026-01-01T00:00:00Z", "last_visit": {"1": "2025-12-01T00:00:00Z"}},
+        ]}
+        log_entries = [
+            {"timestamp": "2026-01-01T00:00:00Z", "segments": {"1": {"last_visit": "2025-12-01T00:00:00Z"}}},
+            {"timestamp": "2026-01-02T00:00:00Z", "segments": {"1": {"last_visit": "2025-12-01T00:00:00Z"}}},
+        ]
+        combined = validation.combined_history(git, log_entries)
+        self.assertEqual(len(combined), 2)
+        self.assertEqual(combined[0]["source"], "visits_log")
+        self.assertEqual(validation.forecast_scores([
+            {"hours": [{"score": 0.5, "unknown": False}, {"score": None, "unknown": True}]},
+        ]), [0.5])
+
+    def test_scores_brier_and_min_samples(self):
+        import validation
+
+        visits = [
+            {"timestamp": "2026-12-01T00:00:00Z", "segments": {"1": {"last_visit": "2026-11-01T00:00:00Z"}}},
+            {"timestamp": "2026-12-02T00:00:00Z", "segments": {"1": {"last_visit": "2026-11-01T00:00:00Z"}}},
+            {"timestamp": "2026-12-03T00:00:00Z", "segments": {"1": {"last_visit": "2026-12-02T12:00:00Z"}}},
+        ]
+        predictions = [
+            {"window_start": "2026-12-01T00:00:00Z", "window_end": "2026-12-02T00:00:00Z",
+             "probability_12h": 0.2, "base_rate": 0.1},
+            {"window_start": "2026-12-02T00:00:00Z", "window_end": "2026-12-03T00:00:00Z",
+             "probability_12h": 0.8, "base_rate": 0.1},
+        ]
+        scores = validation.compute_scores(predictions, visits, min_samples=2)
+        self.assertEqual(scores["status"], "validated")
+        self.assertAlmostEqual(scores["brier_weather"], 0.04, places=6)
+        self.assertAlmostEqual(scores["brier_baseline"], 0.41, places=6)
+        self.assertTrue(scores["beats_baseline"])
+        enough = validation.compute_scores(predictions, visits, min_samples=20)
+        self.assertEqual(enough["status"], "experimental")
+        self.assertFalse(enough["beats_baseline"])
+
+
 if __name__ == "__main__":
     unittest.main()
