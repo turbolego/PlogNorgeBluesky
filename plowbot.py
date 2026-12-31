@@ -25,6 +25,7 @@ import re
 import sys
 import time
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
@@ -139,8 +140,45 @@ def segment_signature(near: list[dict], group: dict) -> dict[str, str]:
     return sig
 
 
-def _read_state(cfg: Config) -> tuple[dict[str, str] | None, bool]:
-    """Return (stored colours, is_legacy).
+def colour_for_last_visit(last_visit: datetime | None, group: dict, now: datetime) -> str:
+    """Render the colour a last-visit timestamp implies with this status group.
+
+    Mirrors the bucket thresholds PlogNorge uses for the map colours (see
+    status_label/group_hours) so a timestamp stored by the older v1 state file
+    can be compared with the live API's colours.
+    """
+    not_visited = str(group.get("ColorHexNotVisited") or "#ff0000").strip().lower()
+    if last_visit is None:
+        return not_visited
+    recent_h = float(group.get("MinutesBackRecentlyVisited", 240)) / 60
+    visited_h = float(group.get("MinutesBackVisited", 720)) / 60
+    hours = (now - last_visit).total_seconds() / 3600
+    if hours <= recent_h:
+        return str(group.get("ColorHexRecentlyVisited") or not_visited).strip().lower()
+    if hours <= visited_h:
+        return str(group.get("ColorHexVisisted") or not_visited).strip().lower()
+    return not_visited
+
+
+def legacy_colours_at(
+    segments: dict[str, str], group: dict, at: datetime, tz: ZoneInfo
+) -> dict[str, str] | None:
+    """Colours a v1 timestamp state implied at `at` (timezone-aware).
+
+    Returns None when a timestamp is missing or unparseable: without a reliable
+    baseline the caller should post rather than silently skip.
+    """
+    result: dict[str, str] = {}
+    for ident, raw in segments.items():
+        last_visit = parse_visit_raw(raw, tz)
+        if last_visit is None:
+            return None
+        result[str(ident)] = colour_for_last_visit(last_visit, group, at)
+    return result
+
+
+def _read_state(cfg: Config) -> tuple[dict[str, str] | None, bool, datetime | None]:
+    """Return (stored colours, is_legacy, updated_at).
 
     `segments` is None when the state file is missing or unreadable. The
     boolean is True for the old timestamp-only format, whose values are
@@ -149,27 +187,43 @@ def _read_state(cfg: Config) -> tuple[dict[str, str] | None, bool]:
     import os
     p = os.path.join(os.getcwd(), cfg.state_file)
     if not os.path.exists(p):
-        return None, False
+        return None, False, None
     try:
         with open(p, "r", encoding="utf-8") as f:
             data = json.load(f)
     except (json.JSONDecodeError, OSError) as e:
         logging.warning("Could not read state file %s: %s", p, e)
-        return None, False
+        return None, False, None
     segments = data.get("segments") if isinstance(data, dict) else None
     if not isinstance(segments, dict):
-        return None, False
+        return None, False, None
     # v1 stored LatestVisitTime strings; v2 stores colours (#rrggbb).
     legacy = any(
         not (isinstance(v, str) and v.strip().startswith("#"))
         for v in segments.values()
     )
-    return {str(k): str(v).strip().lower() for k, v in segments.items()}, legacy
+    updated_at = None
+    raw_updated = data.get("updated_at") if isinstance(data, dict) else None
+    if isinstance(raw_updated, str):
+        try:
+            updated_at = datetime.fromisoformat(raw_updated.replace("Z", "+00:00"))
+            if updated_at.tzinfo is None:
+                updated_at = updated_at.replace(tzinfo=timezone.utc)
+        except ValueError:
+            updated_at = None
+    def normalize(value: object) -> str:
+        text = str(value).strip()
+        # v2 stores colours (normalise case for comparison); v1 stores
+        # timestamps, whose "Z" UTC suffix must keep its case: fromisoformat
+        # rejects a lowercase "z".
+        return text.lower() if text.startswith("#") else text
+
+    return {str(k): normalize(v) for k, v in segments.items()}, legacy, updated_at
 
 
 def load_state(cfg: Config) -> dict[str, str] | None:
     """Return the previously stored colour signature, or None if absent/legacy."""
-    segments, legacy = _read_state(cfg)
+    segments, legacy, _ = _read_state(cfg)
     if segments is None or legacy:
         return None
     return segments
@@ -183,7 +237,7 @@ def save_state(cfg: Config, signature: dict[str, str]) -> None:
     """
     import os
     from datetime import datetime, timezone
-    previous, legacy = _read_state(cfg)
+    previous, legacy, _ = _read_state(cfg)
     if not legacy and previous == signature:
         return
     p = os.path.join(os.getcwd(), cfg.state_file)
@@ -198,26 +252,49 @@ def save_state(cfg: Config, signature: dict[str, str]) -> None:
 
 
 def has_segment_changes(cfg: Config, near: list[dict], group: dict) -> bool:
-    """True when the current colours differ from the stored ones.
+    """True when the current colours differ from the last ones we saw.
 
     With no stored state (first run), return True so the initial baseline
-    snapshot is posted once. A legacy timestamp-only state is migrated to the
-    current colours without posting: the old colours are not recoverable.
+    snapshot is posted once. A v1 state stores raw LatestVisitTime strings;
+    render those timestamps as colours at the state's updated_at and compare
+    that with the current colours. Migrating without posting would silently
+    drop a real colour change (the green-to-red transition that happened
+    while the bot was idle), so a difference posts; only an identical
+    baseline migrates quietly.
     """
     if not cfg.post_on_changes_only:
         return True
     current = segment_signature(near, group)
-    previous, legacy = _read_state(cfg)
+    previous, legacy, updated_at = _read_state(cfg)
     if previous is None:
         logging.info("No prior state found - posting initial baseline snapshot")
         return True
     if legacy:
+        if updated_at is None:
+            logging.warning(
+                "Legacy timestamp-only state has no readable updated_at; "
+                "posting to establish a colour baseline"
+            )
+            return True
+        implied = legacy_colours_at(previous, group, updated_at, cfg.tz)
+        if implied is None:
+            logging.warning(
+                "Legacy timestamp-only state has an unusable timestamp; "
+                "posting to establish a colour baseline"
+            )
+            return True
+        if implied == current:
+            logging.info(
+                "Legacy timestamp-only state matches current colours; "
+                "migrating it to the colour baseline without posting"
+            )
+            return False
+        changed = sorted(k for k in current if implied.get(k) != current[k])
         logging.info(
-            "Legacy timestamp-only state found - adopting current colours as "
-            "baseline without posting (old colours are not recoverable)"
+            "Colour change since last state (legacy timestamps): %s",
+            ", ".join(changed),
         )
-        save_state(cfg, current)
-        return False
+        return True
     if current != previous:
         changed = sorted(k for k in current if previous.get(k) != current[k])
         logging.info("Colour change on segment(s): %s", ", ".join(changed))
@@ -350,15 +427,22 @@ def distance_to_geometry_m(cfg: Config, kind: str, parts) -> float:
     return best
 
 
-def parse_visit_time(cfg: Config, raw):
-    """PlogNorge LatestVisitTime is naive local time, e.g. '2026-11-13T21:53:41.14'."""
+def parse_visit_raw(raw, tz: ZoneInfo) -> datetime | None:
+    """Parse a PlogNorge timestamp, treating naive values as local time."""
     if not raw:
         return None
     try:
-        naive = datetime.fromisoformat(raw)
+        parsed = datetime.fromisoformat(raw)
     except ValueError:
         return None
-    return naive.replace(tzinfo=cfg.tz)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=tz)
+    return parsed
+
+
+def parse_visit_time(cfg: Config, raw):
+    """PlogNorge LatestVisitTime is naive local time, e.g. '2026-11-13T21:53:41.14'."""
+    return parse_visit_raw(raw, cfg.tz)
 
 
 def segments_near_target(cfg: Config, all_segments: list[dict]) -> list[dict]:
@@ -628,29 +712,38 @@ def main() -> int:
     # time.
     changed = has_segment_changes(cfg, near, group)
     if cfg.post_on_changes_only and not changed:
+        # A matching v1 baseline is migrated here; a current v2 state is a
+        # no-op. On the posting path the state is only saved after the post
+        # lands, so a failed post is retried rather than marked as seen.
+        if not (args.dry_run or args.no_post):
+            save_state(cfg, segment_signature(near, group))
         logging.info(
             "No road-segment colours in '%s' changed since the last run - "
             "skipping Bluesky post (post_on_changes_only)",
             cfg.area,
         )
-        # save_state() is only needed on the posting path; has_segment_changes()
-        # already persists a legacy migration, and when colours are unchanged
-        # the state is current.
         if image_path:
             logging.info("Map image saved to %s (no post: no colour changes)", image_path)
         return 0
 
-    # Persist the current colours so the next run can detect changes.
-    save_state(cfg, segment_signature(near, group))
-
-    if args.dry_run or args.no_post:
-        ok = dry_run(text)
+    if args.dry_run or args.no_post or not (BSKY_HANDLE and BSKY_PASSWORD):
+        if not (args.dry_run or args.no_post):
+            logging.warning(
+                "BSKY_HANDLE/BSKY_PASSWORD not set - printing the would-be post"
+            )
+        dry_run(text)
         if image_path:
             logging.info("Map image saved to %s (dry run)", image_path)
-    else:
-        alt_text = build_alt_text(cfg, near, group)
-        ok = post_to_bluesky(text, image_path, alt_text) or dry_run(text)
-    return 0 if ok else 1
+        return 0
+
+    alt_text = build_alt_text(cfg, near, group)
+    if post_to_bluesky(text, image_path, alt_text):
+        # Advance the state only after a post landed, so a failed post is
+        # retried next run instead of being marked as seen.
+        save_state(cfg, segment_signature(near, group))
+        return 0
+    logging.error("Bluesky post failed - leaving state unchanged so the next run retries")
+    return 1
 
 
 if __name__ == "__main__":
