@@ -190,7 +190,7 @@ python prediction.py              # write prediction.html/data/prediction.json a
 
 ## Deployment
 
-GitHub Actions has two scheduled workflows:
+GitHub Actions has three scheduled workflows:
 
 - [`snow-plow-bot.yml`](.github/workflows/snow-plow-bot.yml) runs the bot
   several times a day in November–March and daily in spring/autumn, and commits
@@ -201,6 +201,39 @@ GitHub Actions has two scheduled workflows:
   commits those files to `main` (triggering a Pages rebuild). It installs only
   `requests` + `python-dotenv`, skips the full test suite, and has a 10-minute
   timeout; a typical run is well under a minute.
+- [`precipitation-log.yml`](.github/workflows/precipitation-log.yml) runs daily
+  at 03:17 UTC and appends past precipitation/snow to
+  `data/precipitation_log.jsonl` (see below).
+
+### Past precipitation log (Open-Meteo)
+
+The log stores one record per UTC hour, with the source and model-data flag on
+every record. Recent hours (`recent_hours`, default 72) come from the
+[Open-Meteo forecast API](https://open-meteo.com/en/docs/precipitation-accuracy)
+using `past_days`; older hours (`backfill_days`, default 10) come from the
+[Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api),
+which has a few-day lag. Both are numerical weather **model data, not station
+measurements**. A record for an hour already logged is replaced when the newer
+response has a newer `fetched_at`, so re-running never duplicates an hour.
+All times are UTC (`timezone = "UTC"`); a Europe/Oslo response is converted
+before it is stored. `data/precipitation_log.jsonl` is `merge=union` in
+`.gitattributes` and the workflow rebases before pushing, so the bot and
+prediction streams can append concurrently.
+
+`[past_precipitation]` in `config.toml`:
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `recent_hours` | `72` | Recent hours covered by the forecast API (`past_days`, rounded up to whole days) |
+| `backfill_days` | `10` | Older days covered by the archive API |
+| `timezone` | `UTC` | Query timezone; log times are always UTC |
+| `variables` | `precipitation, snowfall, snow_depth` | Open-Meteo hourly variables to store |
+
+Open-Meteo's free tier is **non-commercial** and requires attribution to
+**Open-Meteo.com** (CC BY 4.0). The log records that attribution per entry
+and prints it on every run. No API key is needed. Run manually with
+`python tools/log_past_precipitation.py`; it exits non-zero if either API
+request fails. This PR does not run the live workflow or write live log rows.
 
 ### Live vehicle check
 

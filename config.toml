@@ -51,7 +51,12 @@ attribution = "© OpenStreetMap-bidragsytere, © OpenTopoMap (CC-BY-SA)"
 font = ""
 
 [past_precipitation]
-# Open-Meteo Historical Weather API: no API key (free, non-commercial use).
-# The archive has a few-day lag; this backfills the last N days daily.
-lookback_days = 7
+# Open-Meteo forecast API (past_days) covers recent hours; the Historical
+# Weather API covers older backfill. No API key. Model data, not station
+# measurements. Free tier is non-commercial; attribute Open-Meteo.com (CC BY 4.0).
+# recent_hours is rounded up to whole days for the forecast's past_days.
+recent_hours = 72
+backfill_days = 10
+# All log times are UTC (Open-Meteo is queried with timezone=UTC).
+timezone = "UTC"
 variables = ["precipitation", "snowfall", "snow_depth"]
