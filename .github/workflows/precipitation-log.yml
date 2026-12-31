@@ -1,4 +1,4 @@
-name: Log MET Frost past precipitation
+name: Log past precipitation (Open-Meteo)
 
 on:
   schedule:
@@ -33,9 +33,6 @@ jobs:
           pip install -r requirements.txt
 
       - name: Log past precipitation
-        env:
-          MET_FROST_CLIENT_ID: ${{ secrets.MET_FROST_CLIENT_ID }}
-          MET_FROST_CLIENT_SECRET: ${{ secrets.MET_FROST_CLIENT_SECRET }}
         run: python tools/log_past_precipitation.py
 
       - name: Commit precipitation log
@@ -47,7 +44,7 @@ jobs:
             echo "No new precipitation observations; skipping commit."
             exit 0
           fi
-          git commit -m "Log MET Frost past precipitation (auto)"
+          git commit -m "Log past precipitation (auto)"
           # Rebase onto the latest main before pushing: the bot and prediction
           # workflows also commit to main and may append data/*.jsonl first.
           git pull --rebase origin main
