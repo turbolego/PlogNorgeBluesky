@@ -29,6 +29,7 @@ RECENT_SCORE_MILD = 0.4
 MAX_UNKNOWN_FILL = 3  # hours above this fall back to the base rate
 MIN_NORMALIZATION_ENTRIES = 42  # ~3 weeks at the 12-hour prediction cadence
 MIN_NORMALIZATION_DAYS = 21
+WINTER_MONTHS = (11, 12, 1, 2, 3)
 
 
 def parse_iso(value: str) -> datetime:
@@ -171,36 +172,55 @@ def forecast_hours(
     return buckets[:window_hours]
 
 
+def _event_season_bounds(timestamp: datetime) -> tuple[datetime, datetime]:
+    """Season bounds for event derivation: Nov-Mar winters, Apr-Oct summers."""
+    if timestamp.month in (11, 12, 1, 2, 3):
+        bounds = _winter_season_bounds(timestamp)
+        if bounds is None:  # pragma: no cover - guarded by the month check
+            raise ValueError("winter month outside season bounds")
+        return bounds
+    return (
+        datetime(timestamp.year, 4, 1, tzinfo=timezone.utc),
+        datetime(timestamp.year, 10, 1, tzinfo=timezone.utc),
+    )
+
+
 def derive_events(snapshots: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Derive plow events from per-segment last-visit snapshots.
 
     A transition with any increased last-visit is one event (a batch of segments
     re-plowed together is still one "1 or more" event). New segment ids are
-    ignored: entering the radius is not a plow.
+    ignored: entering the radius is not a plow. Events are derived within each
+    season (Nov-Mar winters, Apr-Oct summers); the first snapshot of a season is
+    its baseline, so a plow from the previous season is not counted as a new one.
     """
     ordered = sorted(snapshots, key=lambda snap: parse_iso(snap["timestamp"]))
-    events: list[dict[str, Any]] = []
-    previous: dict[str, datetime] | None = None
+    seasons: dict[tuple[datetime, datetime], list[Mapping[str, Any]]] = {}
     for snap in ordered:
-        current = {
-            str(seg_id): parse_iso(visited)
-            for seg_id, visited in (snap.get("last_visit") or {}).items()
-            if visited
-        }
-        if previous is not None and current:
-            increased = [
-                seg_id
-                for seg_id, visited in current.items()
-                if seg_id in previous and visited > previous[seg_id]
-            ]
-            if increased:
-                events.append(
-                    {
-                        "timestamp": iso_z(max(current[seg_id] for seg_id in increased)),
-                        "segment_ids": sorted(increased),
-                    }
-                )
-        previous = current
+        seasons.setdefault(_event_season_bounds(parse_iso(snap["timestamp"])), []).append(snap)
+    events: list[dict[str, Any]] = []
+    for bounds in sorted(seasons):
+        previous: dict[str, datetime] | None = None
+        for snap in sorted(seasons[bounds], key=lambda snap: parse_iso(snap["timestamp"])):
+            current = {
+                str(seg_id): parse_iso(visited)
+                for seg_id, visited in (snap.get("last_visit") or {}).items()
+                if visited
+            }
+            if previous is not None and current:
+                increased = [
+                    seg_id
+                    for seg_id, visited in current.items()
+                    if seg_id in previous and visited > previous[seg_id]
+                ]
+                if increased:
+                    events.append(
+                        {
+                            "timestamp": iso_z(max(current[seg_id] for seg_id in increased)),
+                            "segment_ids": sorted(increased),
+                        }
+                    )
+            previous = current
     return events
 
 
@@ -418,7 +438,10 @@ def _normalization_from_entries(
     entries: Sequence[Mapping[str, Any]],
     beta: float,
 ) -> tuple[float, str, bool]:
-    """Mean exp(beta*score) from forecast-log entries, held back until enough history.
+    """Mean exp(beta*score) from winter forecast-log entries, held back until enough history.
+
+    Only Nov-Mar entries are used: the base rate is winter-only, so summer
+    forecasts must not lower the divisor and inflate next winter's predictions.
 
     Returns (multiplier, note, held_back). One stormy run must not cancel a
     current storm; the divisor needs a couple of weeks of forecasts (or a
@@ -426,6 +449,14 @@ def _normalization_from_entries(
     """
     if not entries:
         return 1.0, "no forecast history", False
+    entries = [
+        entry
+        for entry in entries
+        if entry.get("generated_at")
+        and parse_iso(entry["generated_at"]).month in WINTER_MONTHS
+    ]
+    if not entries:
+        return 1.0, "held back: no winter forecast history", True
     times: list[datetime] = []
     scores: list[float] = []
     for entry in entries:

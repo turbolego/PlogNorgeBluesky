@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
-from prediction_model import iso_z, parse_iso
+from prediction_model import WINTER_MONTHS, iso_z, parse_iso
 
 REPO = Path(__file__).resolve().parent
 DATA = REPO / "data"
@@ -34,6 +34,7 @@ PREDICTIONS_LOG = DATA / "predictions.jsonl"
 SCORES = DATA / "scores.json"
 MIN_SAMPLES = 20
 MIN_VALIDATION_DAYS = 150  # approximate full Nov-Mar season
+MIN_WINDOWS_PER_MONTH = 5
 
 
 def append_jsonl(path: Path, entry: Mapping[str, Any]) -> None:
@@ -198,16 +199,22 @@ def compute_scores(
     bootstrap_iterations: int = 1000,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """Brier scores (weather vs constant historical rate) for settled predictions.
+    """Brier scores (weather vs constant historical rate) for settled winter predictions.
 
-    "validated" requires the pre-set minimum sample, a full-season scored span
-    (MIN_VALIDATION_DAYS), and a bootstrap 95% CI for the Brier difference that
-    excludes zero. A tiny or short lucky improvement stays "experimental".
+    Only Nov-Mar windows count. "validated" requires the pre-set minimum sample,
+    a full-season scored span (MIN_VALIDATION_DAYS) with at least
+    MIN_WINDOWS_PER_MONTH windows in every winter month, and a bootstrap 95% CI
+    for the Brier difference that excludes zero. A tiny or short lucky
+    improvement stays "experimental".
     """
     scored: list[tuple[float, float, int]] = []
     scored_items: list[tuple[tuple[float, float, int], Mapping[str, Any]]] = []
     pending = 0
+    windows_by_month = {str(month): 0 for month in WINTER_MONTHS}
     for prediction in predictions:
+        window_month = parse_iso(prediction["window_start"]).month
+        if window_month not in WINTER_MONTHS:
+            continue
         outcome = _outcome(prediction, visit_entries)
         if outcome is None:
             pending += 1
@@ -219,11 +226,12 @@ def compute_scores(
         )
         scored.append(item)
         scored_items.append((item, prediction))
+        windows_by_month[str(window_month)] += 1
     if not scored:
         return {
             "status": "insufficient_data",
             "scored": 0,
-            "pending": len(predictions),
+            "pending": pending,
             "min_samples": min_samples,
             "brier_weather": None,
             "brier_baseline": None,
@@ -233,10 +241,12 @@ def compute_scores(
             "span_days": 0.0,
             "full_season": False,
             "min_validation_days": MIN_VALIDATION_DAYS,
+            "min_windows_per_month": MIN_WINDOWS_PER_MONTH,
+            "windows_by_month": windows_by_month,
             "bootstrap_iterations": bootstrap_iterations,
             "beats_baseline": None,
             "generated_at": iso_z(datetime.now(timezone.utc)),
-            "note": "No settled prediction outcomes yet; logging predictions and outcomes.",
+            "note": "No settled winter (Nov-Mar) prediction outcomes yet; logging predictions and outcomes.",
         }
     weather = sum((p - outcome) ** 2 for p, _, outcome in scored) / len(scored)
     baseline = sum((base - outcome) ** 2 for _, base, outcome in scored) / len(scored)
@@ -245,7 +255,10 @@ def compute_scores(
     span_start = min(parse_iso(item[1]["window_start"]) for item in scored_items)
     span_end = max(parse_iso(item[1]["window_end"]) for item in scored_items)
     span_days = (span_end - span_start).total_seconds() / 86400.0
-    full_season = span_days >= MIN_VALIDATION_DAYS
+    full_season = (
+        span_days >= MIN_VALIDATION_DAYS
+        and all(count >= MIN_WINDOWS_PER_MONTH for count in windows_by_month.values())
+    )
     ci_excludes_zero = ci_high < 0
     beats = len(scored) >= min_samples and difference < 0
     validated = (
@@ -256,17 +269,31 @@ def compute_scores(
     )
     if validated:
         note = (
-            f"Full season ({span_days:.0f} d) and bootstrap 95% CI "
+            f"Full season ({span_days:.0f} d, >= {MIN_WINDOWS_PER_MONTH} windows in "
+            f"each Nov-Mar month) and bootstrap 95% CI "
             f"[{ci_low:.4f}, {ci_high:.4f}] excludes zero; weather beats the "
             "constant-rate baseline."
         )
     elif len(scored) < min_samples:
-        note = f"Only {len(scored)} settled predictions (min {min_samples})."
+        note = f"Only {len(scored)} settled winter predictions (min {min_samples})."
     elif not full_season:
-        note = (
-            f"Scored span {span_days:.0f} d is below the {MIN_VALIDATION_DAYS} d "
-            "full-season requirement; collecting more history."
-        )
+        missing = [
+            month for month, count in windows_by_month.items()
+            if count < MIN_WINDOWS_PER_MONTH
+        ]
+        reasons = []
+        if span_days < MIN_VALIDATION_DAYS:
+            reasons.append(f"span {span_days:.0f} d < {MIN_VALIDATION_DAYS} d")
+        if missing:
+            reasons.append(
+                "per-month minimum "
+                f"{MIN_WINDOWS_PER_MONTH} not met for "
+                + ", ".join(
+                    f"{month} ({windows_by_month[month]})"
+                    for month in sorted(missing, key=int)
+                )
+            )
+        note = "Full-season requirements not met: " + "; ".join(reasons) + "; collecting more history."
     elif not ci_excludes_zero:
         note = (
             "Bootstrap 95% CI for the Brier difference includes zero; the weather "
@@ -287,6 +314,8 @@ def compute_scores(
         "span_days": round(span_days, 1),
         "full_season": full_season,
         "min_validation_days": MIN_VALIDATION_DAYS,
+        "min_windows_per_month": MIN_WINDOWS_PER_MONTH,
+        "windows_by_month": windows_by_month,
         "bootstrap_iterations": bootstrap_iterations,
         "beats_baseline": beats,
         "generated_at": iso_z(datetime.now(timezone.utc)),

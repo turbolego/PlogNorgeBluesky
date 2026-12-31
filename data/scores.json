@@ -13,5 +13,13 @@
   "span_days": 0.0,
   "full_season": false,
   "min_validation_days": 150,
-  "bootstrap_iterations": 1000
+  "bootstrap_iterations": 1000,
+  "min_windows_per_month": 5,
+  "windows_by_month": {
+    "11": 0,
+    "12": 0,
+    "1": 0,
+    "2": 0,
+    "3": 0
+  }
 }

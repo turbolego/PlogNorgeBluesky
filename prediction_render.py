@@ -314,6 +314,13 @@ def render_html(payload: Mapping[str, Any]) -> str:
     full_season = bool(validation.get("full_season"))
     ci_excludes_zero = validation.get("ci_excludes_zero")
     min_validation_days = int(validation.get("min_validation_days") or 150)
+    windows_by_month = validation.get("windows_by_month") or {}
+    min_windows_per_month = int(validation.get("min_windows_per_month") or 5)
+    monthly_bits = []
+    for month, name in ((11, "Nov"), (12, "Dec"), (1, "Jan"), (2, "Feb"), (3, "Mar")):
+        count = windows_by_month.get(str(month), windows_by_month.get(month, 0))
+        monthly_bits.append(f"{name} {count}")
+    monthly_text = " · ".join(monthly_bits)
     diff_text = (
         f"{float(brier_difference):+.4f}" if brier_difference is not None else "—"
     )
@@ -329,8 +336,9 @@ def render_html(payload: Mapping[str, Any]) -> str:
     full_text = "Yes" if full_season else "No"
     ci_zero_text = "Yes" if ci_excludes_zero is True else "No" if ci_excludes_zero is False else "—"
     requirements = (
-        f"Validation requires a full season ({min_validation_days} d scored span) "
-        "and a bootstrap 95% CI for the Brier difference that excludes zero."
+        f"Validation requires a full season ({min_validation_days} d scored span across "
+        f"Nov-Mar with at least {min_windows_per_month} windows in each month) and a "
+        "bootstrap 95% CI for the Brier difference that excludes zero."
     )
     if validation_status == "validated":
         validation_note = (
@@ -545,9 +553,10 @@ def render_html(payload: Mapping[str, Any]) -> str:
 <main>
   <div class="banner {validation_class}">
     <strong>{validation_label}.</strong> {validation_note}
-    Until the weather model beats the constant-rate baseline on a full season with a
-    95% bootstrap CI excluding zero (minimum {min_samples} settled windows), treat this
-    page as an indicator of conditions, not a forecast.
+    Until the weather model beats the constant-rate baseline on a full season (Nov-Mar,
+    at least {min_windows_per_month} windows in each month) with a 95% bootstrap CI
+    excluding zero (minimum {min_samples} settled windows), treat this page as an
+    indicator of conditions, not a forecast.
   </div>
 
   <header>
@@ -594,6 +603,7 @@ def render_html(payload: Mapping[str, Any]) -> str:
       <dt>Brier diff (weather − base)</dt><dd>{diff_text}</dd>
       <dt>95% bootstrap CI</dt><dd>{ci_text}</dd>
       <dt>Scored span</dt><dd>{span_days:.0f} d / {min_validation_days} d full season</dd>
+      <dt>Windows per month (min {min_windows_per_month})</dt><dd>{monthly_text}</dd>
       <dt>Full season / CI excludes 0</dt><dd>{full_text} / {ci_zero_text}</dd>
       <dt>Point estimate beats baseline?</dt><dd>{beats_text}</dd>
     </dl>

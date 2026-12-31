@@ -257,6 +257,8 @@ class RendererTests(unittest.TestCase):
                 "span_days": 170.0,
                 "full_season": True,
                 "min_validation_days": 150,
+                "min_windows_per_month": 5,
+                "windows_by_month": {"11": 60, "12": 60, "1": 62, "2": 60, "3": 60},
                 "bootstrap_iterations": 1000,
                 "beats_baseline": True,
             },
@@ -270,6 +272,8 @@ class RendererTests(unittest.TestCase):
         self.assertIn("Brier diff (weather − base)", page)
         self.assertIn("95% bootstrap CI", page)
         self.assertIn("Full season / CI excludes 0", page)
+        self.assertIn("Windows per month (min 5)", page)
+        self.assertIn("Nov 60 · Dec 60 · Jan 62 · Feb 60 · Mar 60", page)
         self.assertIn("Yes / Yes", page)
         self.assertNotRegex(page, r"\bNone\b|\bnan\b")
         self.assertNotIn("{_", page)
@@ -402,7 +406,7 @@ def _forecast_history(start: datetime, count: int, score: float = 1.0) -> list[d
 
 def _season_data() -> tuple[list[dict], list[dict]]:
     """~170 days of plows/visits and 12 h predictions with a strong signal."""
-    start = datetime(2026, 1, 1, tzinfo=UTC)
+    start = datetime(2025, 11, 1, tzinfo=UTC)
     first = start - timedelta(days=2, hours=5)
     plows = [first + timedelta(days=5 * index) for index in range(40)]
     visits: list[dict] = []
@@ -494,6 +498,33 @@ class ReviewFixTests(unittest.TestCase):
         self.assertAlmostEqual(one_run["probability_12h"], without_history["probability_12h"], places=12)
         self.assertTrue(any("held back" in reason for reason in one_run["reasons"]))
 
+    def test_normalization_ignores_summer_forecasts(self):
+        snapshots = _event_snapshots()
+        hours = hours_for("2026-03-01T00:00:00Z", 12,
+                          now=datetime(2026, 3, 1, tzinfo=UTC),
+                          precip=0.0, temp=0.0, symbol="clear", wind=1.0)
+        entries = _forecast_history(datetime(2026, 1, 1, tzinfo=UTC), 45, score=1.0)
+        entries += [
+            _forecast_entry(datetime(2026, 7, 1, tzinfo=UTC) + timedelta(hours=12 * index), 0.0)
+            for index in range(5)
+        ]
+        result = model.predict(
+            snapshots, hours, datetime(2026, 3, 1, tzinfo=UTC),
+            weather_history_entries=entries,
+        )
+        self.assertFalse(result["weather_normalization_held_back"])
+        self.assertAlmostEqual(result["weather_normalization"], math.exp(2.0), places=6)
+        self.assertTrue(any("45 forecasts" in reason for reason in result["reasons"]))
+
+    def test_derive_events_does_not_cross_seasons(self):
+        snapshots = [
+            {"timestamp": "2026-03-01T00:00:00Z", "last_visit": {"1": "2025-11-01T00:00:00Z"}},
+            {"timestamp": "2026-11-01T00:00:00Z", "last_visit": {"1": "2026-11-01T00:00:00Z"}},
+        ]
+        self.assertEqual(model.derive_events(snapshots), [])
+        result = model.historical_base_rate(snapshots, winter_only=True)
+        self.assertEqual(result["events"], 0)
+
     def test_winter_exposure_sums_per_season(self):
         snapshots = [
             {"timestamp": "2025-12-01T00:00:00Z", "last_visit": {"1": "2025-11-01T00:00:00Z"}},
@@ -551,7 +582,7 @@ class ReviewFixTests(unittest.TestCase):
         self.assertTrue(scores["ci_excludes_zero"])
         self.assertLess(scores["brier_difference"], 0)
 
-        start = datetime(2026, 1, 1, tzinfo=UTC)
+        start = datetime(2025, 11, 1, tzinfo=UTC)
         short = [
             prediction for prediction in predictions
             if datetime.fromisoformat(prediction["window_start"].replace("Z", "+00:00"))
@@ -564,6 +595,30 @@ class ReviewFixTests(unittest.TestCase):
         self.assertFalse(short_scores["full_season"])
         self.assertEqual(short_scores["status"], "experimental")
 
+    def test_validation_requires_winter_windows_each_month(self):
+        predictions, visits = _season_data()
+        january = [
+            prediction for prediction in predictions
+            if datetime.fromisoformat(prediction["window_start"].replace("Z", "+00:00")).month == 1
+        ]
+        july = {
+            "window_start": "2026-07-01T00:00:00Z",
+            "window_end": "2026-07-01T12:00:00Z",
+            "probability_12h": 0.9,
+            "base_rate": 0.5,
+        }
+        visits = visits + [
+            {"timestamp": "2026-07-02T00:00:00Z",
+             "segments": {"1": {"last_visit": "2026-06-01T00:00:00Z"}}}
+        ]
+        scores = validation.compute_scores(
+            january + [july], visits, min_samples=5, bootstrap_iterations=200
+        )
+        self.assertFalse(scores["full_season"])
+        self.assertNotEqual(scores["status"], "validated")
+        self.assertGreaterEqual(scores["windows_by_month"]["1"], 20)
+        self.assertEqual(scores["windows_by_month"].get("7", 0), 0)
+
     def test_workflow_collision_guards(self):
         bot = (ROOT / ".github/workflows/snow-plow-bot.yml").read_text()
         self.assertIn("git pull --rebase origin main", bot)
@@ -573,12 +628,13 @@ class ReviewFixTests(unittest.TestCase):
     def test_winter_only_excludes_summer_events(self):
         winter = [
             {"timestamp": "2026-01-01T00:00:00Z", "last_visit": {"1": "2025-12-01T00:00:00Z"}},
-            {"timestamp": "2026-01-02T00:00:00Z", "last_visit": {"1": "2025-12-01T00:00:00Z"}},
+            {"timestamp": "2026-01-02T00:00:00Z", "last_visit": {"1": "2026-01-01T00:00:00Z"}},
         ]
         summer = [{"timestamp": "2026-07-01T00:00:00Z", "last_visit": {"1": "2026-06-01T00:00:00Z"}}]
         winter_only = model.historical_base_rate(winter + summer, winter_only=True)
         all_weather = model.historical_base_rate(winter + summer, winter_only=False)
-        self.assertEqual(winter_only["events"], 0)
+        self.assertEqual(winter_only["events"], 1)  # the Jan 1 -> Jan 2 winter plow
+        # The July snapshot starts a new season, so it is not a cross-season event.
         self.assertEqual(all_weather["events"], 1)
 
     def test_combined_history_deduplicates_and_includes_log(self):
