@@ -294,7 +294,7 @@ class OutcomeTests(unittest.TestCase):
 
         predictions = pf.read_jsonl(ROOT / "data/predictions.jsonl")
         visits = pf.read_jsonl(ROOT / "data/visits.jsonl")
-        self.assertEqual(len(predictions), 1)
+        self.assertEqual(len(predictions), 2)
         for item in predictions:
             self.assertEqual(
                 pf.outcome_for_window(item, visits),
@@ -480,7 +480,7 @@ class EvaluationTests(unittest.TestCase):
         self.assertNotEqual(report["status"], "validated")
         self.assertEqual(report["status"], "experimental")
 
-    def test_real_data_has_zero_scored_one_pending_and_no_brier(self):
+    def test_real_data_has_zero_scored_all_pending_and_no_brier(self):
         predictions = pf.read_jsonl(ROOT / "data/predictions.jsonl")
         visits = pf.read_jsonl(ROOT / "data/visits.jsonl")
         history = json.loads((ROOT / "data/plow_history.json").read_text())
@@ -499,19 +499,20 @@ class EvaluationTests(unittest.TestCase):
             plow_events=plow_events,
             min_samples=20,
         )
-        self.assertEqual(len(predictions), 1)
-        self.assertEqual(report["score_set"]["predictions"], 1)
+        self.assertEqual(len(predictions), 2)
+        self.assertEqual(report["score_set"]["predictions"], 2)
         self.assertEqual(report["score_set"]["scored"], 0)
-        self.assertEqual(report["score_set"]["pending"], 1)
+        self.assertEqual(report["score_set"]["pending"], 2)
         self.assertEqual(report["score_set"]["off_season"], 0)
         self.assertIsNone(report["brier"]["brier_current"])
         self.assertIsNone(report["brier"]["brier_base"])
         self.assertIsNone(report["brier"]["brier_difference"])
         self.assertEqual(report["status"], "insufficient_data")
         self.assertIsNotNone(report["stop_reason"])
-        self.assertEqual(report["data"]["observations"], 0)
+        self.assertEqual(report["data"]["observations"], len(observations))
+        self.assertGreater(report["data"]["observations"], 0)
         self.assertEqual(report["data"]["plow_events"], 8)
-        self.assertEqual(report["features"]["complete"], 0)
+        self.assertEqual(report["features"]["complete"], 1)
         self.assertEqual(report["features"]["incomplete"], 1)
         window_features = report["features"]["windows"][0]
         self.assertIsNone(window_features["snowfall_6h_cm"])
@@ -562,7 +563,7 @@ class CliTests(unittest.TestCase):
             markdown = (Path(tmp) / "precipitation-feature-experiment.md").read_text()
         self.assertEqual(report["status"], "insufficient_data")
         self.assertEqual(report["score_set"]["scored"], 0)
-        self.assertEqual(report["score_set"]["pending"], 1)
+        self.assertEqual(report["score_set"]["pending"], 2)
         self.assertIsNone(report["brier"]["brier_current"])
         self.assertIn("No settled winter", report["stop_reason"])
         self.assertIn("did not tune a model", markdown)
