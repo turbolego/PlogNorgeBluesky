@@ -1,0 +1,122 @@
+{
+  "brier": {
+    "beats_baseline": null,
+    "bootstrap_ci": null,
+    "brier_base": null,
+    "brier_current": null,
+    "brier_difference": null,
+    "ci_excludes_zero": null,
+    "n": 0
+  },
+  "brier_scope": "current_model_vs_constant_base_rate_only",
+  "data": {
+    "observations": 0,
+    "plow_events": 8,
+    "predictions": 1,
+    "visits": 6
+  },
+  "data_snapshot": {
+    "plow_history": {
+      "entries": 8,
+      "exists": true,
+      "path": "data/plow_history.json",
+      "sha256": "824cf399c71e9a465962ced88b292e355427f314c7fc8f4b753f76628b378751"
+    },
+    "precipitation_log": {
+      "entries": 0,
+      "exists": false,
+      "path": "data/precipitation_log.jsonl",
+      "sha256": null
+    },
+    "predictions": {
+      "entries": 1,
+      "exists": true,
+      "path": "data/predictions.jsonl",
+      "sha256": "77cf003a8790879bbe5a7b6c287a28168ecea4afc43af5d86a73c77a73793437"
+    },
+    "visits": {
+      "entries": 6,
+      "exists": true,
+      "path": "data/visits.jsonl",
+      "sha256": "dd6c8bd2f6bbca246eae4ac75b903b29ea93ebfa8f7de21f15e6a0e4e1bc2d46"
+    }
+  },
+  "experiment_type": "scaffold",
+  "features": {
+    "complete": 0,
+    "incomplete": 1,
+    "windows": [
+      {
+        "complete": false,
+        "hours_12h": 0,
+        "hours_6h": 0,
+        "hours_since_last_plow": null,
+        "last_plow_at": "2026-12-19T12:06:09.717000Z",
+        "missing_reasons": [
+          "no_observations"
+        ],
+        "snowfall_12h_cm": null,
+        "snowfall_6h_cm": null,
+        "snowfall_since_last_plow_cm": null,
+        "window_end": "2026-12-31T23:49:22.185404Z",
+        "window_start": "2026-12-31T11:49:22.185404Z"
+      }
+    ]
+  },
+  "generated_at": "2026-12-31T15:57:19.924579Z",
+  "limitations": [
+    "No model uses the precipitation features; this harness is a scaffold, not a validation of the features.",
+    "The Brier score covers only the current model against the constant base rate; no augmented model was scored.",
+    "With fewer than the pre-set minimum settled windows, no win is claimed and the Brier is not a validation."
+  ],
+  "min_samples": 20,
+  "model_uses_features": false,
+  "note": "0 scored, 1 pending, 0 off-season; features complete for 0 of 1 winter window(s).",
+  "pending_windows": [
+    {
+      "note": "Open window: no visit snapshot at/after window_end, so it is pending and not scored. Last-visit updates shown inside the window are observed, not a settled outcome.",
+      "observed_last_visit_updates_in_window": [
+        "2026-12-31T12:20:17.400000Z",
+        "2026-12-31T12:28:33.410000Z",
+        "2026-12-31T12:30:15.413000Z",
+        "2026-12-31T12:32:26.390000Z",
+        "2026-12-31T12:37:22.420000Z",
+        "2026-12-31T12:39:50.393000Z",
+        "2026-12-31T12:41:38.390000Z"
+      ],
+      "window_end": "2026-12-31T23:49:22.185404Z",
+      "window_start": "2026-12-31T11:49:22.185404Z"
+    }
+  ],
+  "rules": {
+    "availability": "An observation is used only if its hour started before the window, its revision was fetched/logged before the window, and the hour started before that fetch.",
+    "features": [
+      "snowfall past 6 h",
+      "snowfall past 12 h",
+      "snowfall since the last plow before the window"
+    ],
+    "leakage_policy": "Later archive revisions fetched after the window start are excluded; the latest revision known at the window start is used.",
+    "min_samples": 20,
+    "missing_data": "Missing observations are null/unknown, never zero.",
+    "pending_policy": "Pending windows are excluded from Brier and never scored as zero.",
+    "winter_months": [
+      1,
+      2,
+      3,
+      11,
+      12
+    ]
+  },
+  "score_set": {
+    "off_season": 0,
+    "pending": 1,
+    "predictions": 1,
+    "scored": 0
+  },
+  "status": "insufficient_data",
+  "stop_reason": "No settled winter (Nov-Mar) prediction outcomes yet; logging predictions and outcomes.",
+  "time_splits": {
+    "half": [],
+    "month": []
+  }
+}

@@ -192,6 +192,54 @@ def _bootstrap_difference(
     return low, high
 
 
+def collect_scored(
+    predictions: Sequence[Mapping[str, Any]],
+    visit_entries: Sequence[Mapping[str, Any]],
+) -> tuple[list[tuple[float, float, int, Mapping[str, Any]]], int, int]:
+    """Return (scored, pending, off_season) with each prediction attached.
+
+    Each scored item is ``(probability_12h, base_rate, outcome, prediction)``.
+    Only settled winter windows are scored; pending and off-season windows are
+    counted but never scored.
+    """
+    scored: list[tuple[float, float, int, Mapping[str, Any]]] = []
+    pending = 0
+    off_season = 0
+    for prediction in predictions:
+        window_month = parse_iso(prediction["window_start"]).month
+        if window_month not in WINTER_MONTHS:
+            off_season += 1
+            continue
+        outcome = _outcome(prediction, visit_entries)
+        if outcome is None:
+            pending += 1
+            continue
+        scored.append(
+            (
+                float(prediction["probability_12h"]),
+                float(prediction["base_rate"]),
+                outcome,
+                prediction,
+            )
+        )
+    return scored, pending, off_season
+
+
+def _brier_components(
+    scored: Sequence[tuple[float, float, int]],
+) -> tuple[float, float, float]:
+    """Brier for the model, the constant base rate, and their difference."""
+    weather = (
+        sum((probability - outcome) ** 2 for probability, _, outcome in scored)
+        / len(scored)
+    )
+    baseline = (
+        sum((base_rate - outcome) ** 2 for _, base_rate, outcome in scored)
+        / len(scored)
+    )
+    return weather, baseline, weather - baseline
+
+
 def compute_scores(
     predictions: Sequence[Mapping[str, Any]],
     visit_entries: Sequence[Mapping[str, Any]],
@@ -207,26 +255,16 @@ def compute_scores(
     for the Brier difference that excludes zero. A tiny or short lucky
     improvement stays "experimental".
     """
-    scored: list[tuple[float, float, int]] = []
-    scored_items: list[tuple[tuple[float, float, int], Mapping[str, Any]]] = []
-    pending = 0
+    scored_with_predictions, pending, _ = collect_scored(
+        predictions, visit_entries
+    )
+    scored = [
+        (probability, base_rate, outcome)
+        for probability, base_rate, outcome, _ in scored_with_predictions
+    ]
     windows_by_month = {str(month): 0 for month in WINTER_MONTHS}
-    for prediction in predictions:
-        window_month = parse_iso(prediction["window_start"]).month
-        if window_month not in WINTER_MONTHS:
-            continue
-        outcome = _outcome(prediction, visit_entries)
-        if outcome is None:
-            pending += 1
-            continue
-        item = (
-            float(prediction["probability_12h"]),
-            float(prediction["base_rate"]),
-            outcome,
-        )
-        scored.append(item)
-        scored_items.append((item, prediction))
-        windows_by_month[str(window_month)] += 1
+    for _, _, _, prediction in scored_with_predictions:
+        windows_by_month[str(parse_iso(prediction["window_start"]).month)] += 1
     if not scored:
         return {
             "status": "insufficient_data",
@@ -248,12 +286,14 @@ def compute_scores(
             "generated_at": iso_z(datetime.now(timezone.utc)),
             "note": "No settled winter (Nov-Mar) prediction outcomes yet; logging predictions and outcomes.",
         }
-    weather = sum((p - outcome) ** 2 for p, _, outcome in scored) / len(scored)
-    baseline = sum((base - outcome) ** 2 for _, base, outcome in scored) / len(scored)
-    difference = weather - baseline
+    weather, baseline, difference = _brier_components(scored)
     ci_low, ci_high = _bootstrap_difference(scored, bootstrap_iterations, seed)
-    span_start = min(parse_iso(item[1]["window_start"]) for item in scored_items)
-    span_end = max(parse_iso(item[1]["window_end"]) for item in scored_items)
+    span_start = min(
+        parse_iso(item[3]["window_start"]) for item in scored_with_predictions
+    )
+    span_end = max(
+        parse_iso(item[3]["window_end"]) for item in scored_with_predictions
+    )
     span_days = (span_end - span_start).total_seconds() / 86400.0
     full_season = (
         span_days >= MIN_VALIDATION_DAYS
@@ -321,6 +361,72 @@ def compute_scores(
         "generated_at": iso_z(datetime.now(timezone.utc)),
         "note": note,
     }
+
+
+def _iso_z(value: datetime) -> str:
+    """Render an aware datetime as a UTC ISO string with a Z suffix."""
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def time_splits(
+    predictions: Sequence[Mapping[str, Any]],
+    visit_entries: Sequence[Mapping[str, Any]],
+    mode: str = "half",
+) -> list[dict[str, Any]]:
+    """Brier by time: first/second half or by winter month.
+
+    Uses the same scored windows as :func:`compute_scores`; pending and
+    off-season windows are never scored or split.
+    """
+    scored_with_predictions, _, _ = collect_scored(predictions, visit_entries)
+    if not scored_with_predictions:
+        return []
+    if mode == "half":
+        ordered = sorted(
+            scored_with_predictions,
+            key=lambda item: parse_iso(str(item[3]["window_start"])),
+        )
+        midpoint = len(ordered) // 2
+        groups = [
+            ("first_half", ordered[:midpoint]),
+            ("second_half", ordered[midpoint:]),
+        ]
+    elif mode == "month":
+        grouped: dict[int, list[tuple[float, float, int, Mapping[str, Any]]]] = {}
+        for item in scored_with_predictions:
+            grouped.setdefault(
+                parse_iso(str(item[3]["window_start"])).month, []
+            ).append(item)
+        groups = [(f"{month:02d}", grouped[month]) for month in sorted(grouped)]
+    else:
+        raise ValueError(f"unknown time split mode: {mode!r}")
+
+    splits: list[dict[str, Any]] = []
+    for label, group in groups:
+        if not group:
+            continue
+        current, base, difference = _brier_components(
+            [
+                (probability, base_rate, outcome)
+                for probability, base_rate, outcome, _ in group
+            ]
+        )
+        splits.append(
+            {
+                "label": label,
+                "start": _iso_z(
+                    min(parse_iso(str(item[3]["window_start"])) for item in group)
+                ),
+                "end": _iso_z(
+                    max(parse_iso(str(item[3]["window_end"])) for item in group)
+                ),
+                "scored": len(group),
+                "brier_current": round(current, 6),
+                "brier_base": round(base, 6),
+                "brier_difference": round(difference, 6),
+            }
+        )
+    return splits
 
 
 def write_scores(scores: Mapping[str, Any]) -> None:
