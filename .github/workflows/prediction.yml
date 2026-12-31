@@ -31,6 +31,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install "requests>=2.32" "python-dotenv>=1.0"
 
+      # Persist the MET conditional-request cache between scheduled runs. The
+      # file is local/gitignored in the repo and is never committed.
+      - name: Restore/save MET forecast cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/met_forecast.json
+          key: met-forecast-${{ github.run_id }}
+          restore-keys: |
+            met-forecast-
+
       - name: Compile-check prediction code
         run: python -m py_compile prediction.py prediction_model.py prediction_render.py tools/log_past_precipitation.py
 

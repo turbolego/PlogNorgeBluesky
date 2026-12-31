@@ -39,6 +39,8 @@ class Config:
     tile_url: str = "https://tile.opentopomap.org/{z}/{x}/{y}.png"
     font: str = ""
     attribution: str = "© OpenStreetMap-bidragsytere, © OpenTopoMap (CC-BY-SA)"
+    met_cache_file: str = ".cache/met_forecast.json"
+    met_cache_ttl_seconds: int = 1800
 
     @property
     def tz(self) -> ZoneInfo:
@@ -59,6 +61,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
     plog = raw.get("plognorge", {})
     post = raw.get("post", {})
     mp = raw.get("map", {})
+    weather = raw.get("weather", {})
 
     missing = [k for k in ("name", "latitude", "longitude") if k not in loc]
     if missing:
@@ -91,6 +94,14 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         tile_url=str(mp.get("tile_url", Config.tile_url)),
         font=str(mp.get("font", "")),
         attribution=str(mp.get("attribution", Config.attribution)),
+        met_cache_file=str(weather.get("cache_file", Config.met_cache_file)),
+        met_cache_ttl_seconds=int(
+            weather.get("cache_ttl_seconds", Config.met_cache_ttl_seconds)
+        ),
     )
+    if cfg.met_cache_ttl_seconds <= 0:
+        raise ValueError(
+            f"{path}: [weather] cache_ttl_seconds must be positive"
+        )
     cfg.tz  # fail fast on an invalid time zone name
     return cfg

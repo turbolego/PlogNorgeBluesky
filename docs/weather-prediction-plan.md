@@ -83,7 +83,7 @@ https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=59.9637&lon=10.4
 
 Use `complete` for the richer fields (probabilities, min/max, dew point).
 `compact` is smaller and is a valid fallback. There is no API key. Coordinates
-must be truncated to at most 4 decimals; 5+ decimals can return 403 for new
+must be rounded to at most 4 decimals; 5+ decimals can return 403 for new
 products, and the guide says never use more than 4.
 
 Example request:
@@ -324,13 +324,17 @@ post with its own dedupe is v2.
 
 ### 5.1 Code
 
-New module `weather.py` with pure functions and a thin network wrapper:
+The network/cache layer is implemented in `prediction.py` as
+`fetch_forecast_cached` (v1); a separate `weather.py` module is not used.
+Pure parsing/scoring stays in `prediction_model.py`. The function:
 
-- `fetch_forecast(cfg)` — cached HTTP fetch, UA, timeouts, retry/backoff;
-- `parse_forecast(payload)` — hourly series, UTC timestamps, missing-data flags;
-- `score_windows(hours, windows=(4, 12))` — pure scoring, no I/O;
-- `build_weather_text(result, cfg)` — post text;
-- `weather_signature(result)` — stable key for dedupe.
+- `fetch_forecast_cached(lat, lon, ...)` — cached HTTP fetch, identifying UA,
+  4-decimal coordinates, timeouts, retry/backoff and 304 reuse;
+- `parse_forecast(payload)` / `forecast_hours(...)` — hourly series, UTC
+  timestamps, missing-data flags (in `prediction_model.py`);
+- `score_windows(hours, windows=(4, 12))` — pure scoring, no I/O (planned);
+- `build_weather_text(result, cfg)` — post text (planned);
+- `weather_signature(result)` — stable key for dedupe (planned).
 
 Keep network code isolated so tests can use fixtures. No new dependencies:
 stdlib `zoneinfo`, existing `requests`.
@@ -344,7 +348,7 @@ Reuse `[location] latitude`/`longitude`; do not duplicate coordinates.
 enabled = false
 product = "complete"                  # complete | compact
 windows_hours = [4, 12]
-cache_file = "weather_cache.json"
+cache_file = ".cache/met_forecast.json"  # local, gitignored; not committed
 cache_ttl_seconds = 1800
 user_agent = "PlogNorgeBluesky/1.1 (+https://github.com/turbolego/PlogNorgeBluesky)"
 snow_temp_max_c = 2.0
@@ -356,6 +360,11 @@ high_score = 0.7
 medium_score = 0.4
 use_recent_status = true
 ```
+
+Implemented in this PR: `[weather] cache_file` and `cache_ttl_seconds` are read
+by `config.py`, and the cached conditional fetch lives in `prediction.py`.
+The cache is local/gitignored and is persisted by the prediction workflow via
+`actions/cache`. The remaining keys are for the later scoring/post phases.
 
 `enabled = false` keeps the template behavior unchanged. If coordinates are
 missing or invalid, weather should fail clearly in `--weather-json` and be
@@ -387,9 +396,11 @@ optional in the normal post.
   separate state file (`weather_state.json`) keyed by window/level/signature;
   do not reuse the PlogNorge colour state.
 - CI tests must not call the live MET API. Use a fixture and mocked responses.
-  Add a manual/nightly live smoke test if desired. The existing
-  `python -m unittest discover -s tests -v` command should still pass.
-- Commit only map/state as the workflow already does. Keep `weather_cache.json`
+  Add a manual/nightly live smoke test if desired. The cache tests serve the
+  saved live fixture from a local stub and compare cached vs fresh payloads; the
+  scheduled workflow persists `.cache/met_forecast.json` with `actions/cache`.
+  The existing `python -m unittest discover -s tests -v` command should still pass.
+- Commit only map/state as the workflow already does. Keep `.cache/met_forecast.json`
   and logs local/gitignored unless artifacts are deliberately needed.
 
 ## 6. Validation and rollout
@@ -397,10 +408,20 @@ optional in the normal post.
 ### 6.1 Tests
 
 - `tests/fixtures/yr_locationforecast_complete.json` from a live response
-  (redact nothing public; the data is public).
+  (redact nothing public; the data is public). It was fetched on 2026-12-31
+  with the identifying User-Agent and `lat=59.9637&lon=10.4679` (4 decimals);
+  the response had 84 hourly steps. The cache tests serve this file from a
+  local stub and compare cached vs fresh payloads end to end.
 - Unit tests: parsing, 4-decimal rounding, missing `next_1_hours`, scoring
-  boundaries, window aggregation, time-zone/DST conversion, cache 304/429,
+  boundaries, window aggregation, time-zone/DST conversion, cache 304/429/Expires,
   post-text length/attribution, and weather dedupe.
+- Cache tests: first fetch writes `request_url`/`fetched_at`/`expires_at`/
+  `last_modified`/`payload`; hit before Expires makes no request; expired cache
+  sends `If-Modified-Since` and reuses the body on 304; 429 respects
+  `Retry-After` and backs off; `Expires` from MET is authoritative and the TTL
+  is only the fallback when it is missing; cache write
+  failure and corrupt cache degrade gracefully; cached vs fresh probability is
+  identical using the live fixture.
 - Mocked integration test for the fetch/parse path; optional live smoke test
   skipped by default.
 - Run the existing test command locally and in CI.

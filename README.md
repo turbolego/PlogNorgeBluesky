@@ -107,9 +107,36 @@ during active winter operations).
 | | `tile_url` | OpenTopoMap | XYZ tile URL template (`{z}/{x}/{y}`) |
 | | `attribution` | OSM/OpenTopoMap | Attribution text drawn on the map |
 | | `font` | auto-detect | Path to a `.ttf` font |
+| `weather` | `cache_file` | `.cache/met_forecast.json` | MET response cache path (local, gitignored) |
+| | `cache_ttl_seconds` | `1800` | Fallback TTL when the response has no `Expires`; `Expires` wins |
 
 Use a different file with `--config path/to/file.toml` or the
 `PLOWBOT_CONFIG` environment variable.
+
+### MET forecast cache
+
+`prediction.py` caches the MET Locationforecast response in
+`.cache/met_forecast.json` (local and gitignored, not committed). The record
+stores `request_url`, `fetched_at`, `expires_at`, `last_modified` and
+`payload`.
+
+- The request URL uses at most 4 decimal places; MET rejects finer coordinates
+  for new products.
+- Freshness is MET's `Expires` when the response carries one; the default TTL
+  is 1800 s (30 minutes) and is used only when the response has no `Expires`
+  header. `Expires` is never capped at the TTL.
+- When expired, the stored `Last-Modified` is sent as `If-Modified-Since`. A
+  `304` reuses the cached body and refreshes the cache metadata; a `200`
+  replaces it. A response without `Last-Modified` is refetched unconditionally.
+- `429` backs off and honors `Retry-After` (exponential backoff otherwise), up
+  to 3 attempts; `403`/`400` fail without retrying. Cache write failures are
+  logged and the fetch still succeeds.
+- A cache hit returns the exact cached payload, so the forecast and probability
+  are unchanged; `tests/test_met_cache.py` compares cached and fresh payloads
+  end to end using a saved live response.
+
+The prediction workflow restores and saves this file with `actions/cache` so
+scheduled runs reuse it. It is deliberately not committed.
 
 ## How it works
 

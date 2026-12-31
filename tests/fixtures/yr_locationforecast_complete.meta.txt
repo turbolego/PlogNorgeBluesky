@@ -1,0 +1,11 @@
+Request: GET https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=59.9637&lon=10.4679
+User-Agent: PlogNorgeBluesky/1.1 (+https://github.com/turbolego/PlogNorgeBluesky)
+Accept: application/json
+
+HTTP/1.1 200 OK
+Server: nginx/1.28.3
+Date: Thu, 31 Dec 2026 14:28:54 GMT
+Content-Type: application/json
+Content-Length: 88698
+Expires: Thu, 31 Dec 2026 14:59:21 GMT
+Last-Modified: Thu, 31 Dec 2026 14:28:54 GMT
