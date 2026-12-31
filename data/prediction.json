@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-12-31T11:49:22.185404Z",
+  "generated_at": "2026-12-31T18:33:29.237028Z",
   "window": {
-    "start": "2026-12-31T11:49:22.185404Z",
-    "end": "2026-12-31T23:49:22.185404Z",
+    "start": "2026-12-31T18:33:29.237028Z",
+    "end": "2027-01-01T06:33:29.237028Z",
     "hours": 12
   },
   "location": {
@@ -15,53 +15,53 @@
   },
   "current": {
     "count": 7,
-    "last_plow": "2026-12-19T12:06:09.717000Z",
-    "oldest_plow": "2026-12-19T11:51:24.607000Z",
-    "hours_since_last_plow": 287.72013011222225,
+    "last_plow": "2026-12-31T12:41:38.390000Z",
+    "oldest_plow": "2026-12-31T12:20:17.400000Z",
+    "hours_since_last_plow": 5.864124174444444,
     "color_counts": {
-      "#ff0000": 7
+      "#3333ff": 7
     },
     "segments": [
       {
         "id": "73046",
-        "color": "#ff0000",
-        "last_visit": "2026-12-19T11:57:36.640000Z",
+        "color": "#3333ff",
+        "last_visit": "2026-12-31T12:30:15.413000Z",
         "distance_m": 25.0
       },
       {
         "id": "73060",
-        "color": "#ff0000",
-        "last_visit": "2026-12-19T12:02:30.613000Z",
+        "color": "#3333ff",
+        "last_visit": "2026-12-31T12:41:38.390000Z",
         "distance_m": 79.2
       },
       {
         "id": "73043",
-        "color": "#ff0000",
-        "last_visit": "2026-12-19T12:06:09.717000Z",
+        "color": "#3333ff",
+        "last_visit": "2026-12-31T12:39:50.393000Z",
         "distance_m": 86.3
       },
       {
         "id": "73048",
-        "color": "#ff0000",
-        "last_visit": "2026-12-19T11:51:24.607000Z",
+        "color": "#3333ff",
+        "last_visit": "2026-12-31T12:20:17.400000Z",
         "distance_m": 124.9
       },
       {
         "id": "73067",
-        "color": "#ff0000",
-        "last_visit": "2026-12-19T11:59:50.610000Z",
+        "color": "#3333ff",
+        "last_visit": "2026-12-31T12:28:33.410000Z",
         "distance_m": 139.3
       },
       {
         "id": "73044",
-        "color": "#ff0000",
-        "last_visit": "2026-12-19T11:58:26.610000Z",
+        "color": "#3333ff",
+        "last_visit": "2026-12-31T12:32:26.390000Z",
         "distance_m": 141.5
       },
       {
         "id": "73052",
-        "color": "#ff0000",
-        "last_visit": "2026-12-19T12:03:37.650000Z",
+        "color": "#3333ff",
+        "last_visit": "2026-12-31T12:37:22.420000Z",
         "distance_m": 147.9
       }
     ],
@@ -71,130 +71,32 @@
     "source": "MET Norway Locationforecast 2.0 (yr.no data)",
     "url": "https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=59.9637&lon=10.4679",
     "license": "CC BY 4.0",
-    "fetched_at": "2026-12-31T11:49:22.185404Z",
+    "fetched_at": "2026-12-31T18:33:29.237028Z",
     "hours": [
-      {
-        "time": "2026-12-31T11:00:00Z",
-        "unknown": false,
-        "score": 0.64,
-        "precip_mm_h": 0.2,
-        "probability_of_precipitation": 84.9,
-        "temp_c": -0.3,
-        "wind_ms": 1.4,
-        "symbol": "lightsnow",
-        "snow_mm_h": 0.2,
-        "ice": 1.0,
-        "condition": "snow",
-        "weight": 0.177171
-      },
-      {
-        "time": "2026-12-31T12:00:00Z",
-        "unknown": false,
-        "score": 0.71,
-        "precip_mm_h": 0.3,
-        "probability_of_precipitation": 73.0,
-        "temp_c": -0.2,
-        "wind_ms": 2.1,
-        "symbol": "lightsnow",
-        "snow_mm_h": 0.3,
-        "ice": 1.0,
-        "condition": "snow",
-        "weight": 1.0
-      },
-      {
-        "time": "2026-12-31T13:00:00Z",
-        "unknown": false,
-        "score": 0.78,
-        "precip_mm_h": 0.4,
-        "probability_of_precipitation": 60.7,
-        "temp_c": -0.1,
-        "wind_ms": 1.3,
-        "symbol": "snow",
-        "snow_mm_h": 0.4,
-        "ice": 1.0,
-        "condition": "snow",
-        "weight": 1.0
-      },
-      {
-        "time": "2026-12-31T14:00:00Z",
-        "unknown": false,
-        "score": 0.64,
-        "precip_mm_h": 0.2,
-        "probability_of_precipitation": 60.6,
-        "temp_c": -0.1,
-        "wind_ms": 0.9,
-        "symbol": "lightsnow",
-        "snow_mm_h": 0.2,
-        "ice": 1.0,
-        "condition": "snow",
-        "weight": 1.0
-      },
-      {
-        "time": "2026-12-31T15:00:00Z",
-        "unknown": false,
-        "score": 0.06999999999999999,
-        "precip_mm_h": 0.1,
-        "probability_of_precipitation": 58.3,
-        "temp_c": -0.1,
-        "wind_ms": 1.4,
-        "symbol": "lightsnow",
-        "snow_mm_h": 0.1,
-        "ice": 0.0,
-        "condition": "snow",
-        "weight": 1.0
-      },
-      {
-        "time": "2026-12-31T16:00:00Z",
-        "unknown": false,
-        "score": 0.06999999999999999,
-        "precip_mm_h": 0.1,
-        "probability_of_precipitation": 56.0,
-        "temp_c": -0.1,
-        "wind_ms": 2.0,
-        "symbol": "lightsnow",
-        "snow_mm_h": 0.1,
-        "ice": 0.0,
-        "condition": "snow",
-        "weight": 1.0
-      },
-      {
-        "time": "2026-12-31T17:00:00Z",
-        "unknown": false,
-        "score": 0.06999999999999999,
-        "precip_mm_h": 0.1,
-        "probability_of_precipitation": 65.8,
-        "temp_c": 0.0,
-        "wind_ms": 2.3,
-        "symbol": "lightsnow",
-        "snow_mm_h": 0.1,
-        "ice": 0.0,
-        "condition": "snow",
-        "weight": 1.0
-      },
       {
         "time": "2026-12-31T18:00:00Z",
         "unknown": false,
-        "score": 0.13999999999999999,
-        "precip_mm_h": 0.2,
-        "probability_of_precipitation": 58.2,
-        "temp_c": 0.1,
-        "wind_ms": 2.6,
+        "score": 0.21,
+        "precip_mm_h": 0.3,
+        "probability_of_precipitation": 79.6,
+        "temp_c": 0.6,
+        "wind_ms": 3.0,
         "symbol": "lightsnow",
-        "snow_mm_h": 0.2,
+        "snow_mm_h": 0.3,
         "ice": 0.0,
         "condition": "snow",
-        "weight": 1.0
+        "weight": 0.441879
       },
       {
         "time": "2026-12-31T19:00:00Z",
         "unknown": false,
-        "score": 0.13999999999999999,
-        "precip_mm_h": 0.2,
-        "probability_of_precipitation": 60.6,
-        "temp_c": 0.2,
-        "wind_ms": 2.6,
+        "score": 0.21,
+        "precip_mm_h": 0.3,
+        "probability_of_precipitation": 86.2,
+        "temp_c": 0.7,
+        "wind_ms": 3.0,
         "symbol": "lightsnow",
-        "snow_mm_h": 0.2,
+        "snow_mm_h": 0.3,
         "ice": 0.0,
         "condition": "snow",
         "weight": 1.0
@@ -202,13 +104,13 @@
       {
         "time": "2026-12-31T20:00:00Z",
         "unknown": false,
-        "score": 0.21,
-        "precip_mm_h": 0.3,
-        "probability_of_precipitation": 67.3,
-        "temp_c": 0.2,
-        "wind_ms": 2.9,
+        "score": 0.27999999999999997,
+        "precip_mm_h": 0.4,
+        "probability_of_precipitation": 86.3,
+        "temp_c": 0.8,
+        "wind_ms": 3.2,
         "symbol": "lightsnow",
-        "snow_mm_h": 0.3,
+        "snow_mm_h": 0.4,
         "ice": 0.0,
         "condition": "snow",
         "weight": 1.0
@@ -216,13 +118,13 @@
       {
         "time": "2026-12-31T21:00:00Z",
         "unknown": false,
-        "score": 0.6,
-        "precip_mm_h": 0.5,
-        "probability_of_precipitation": 77.8,
-        "temp_c": 0.3,
-        "wind_ms": 3.2,
-        "symbol": "snow",
-        "snow_mm_h": 0.5,
+        "score": 0.95,
+        "precip_mm_h": 1.2,
+        "probability_of_precipitation": 85.8,
+        "temp_c": 0.9,
+        "wind_ms": 4.0,
+        "symbol": "heavysnow",
+        "snow_mm_h": 1.2,
         "ice": 0.5,
         "condition": "snow",
         "weight": 1.0
@@ -231,20 +133,118 @@
         "time": "2026-12-31T22:00:00Z",
         "unknown": false,
         "score": 0.95,
-        "precip_mm_h": 1.6,
-        "probability_of_precipitation": 84.4,
-        "temp_c": 0.4,
-        "wind_ms": 3.9,
+        "precip_mm_h": 1.9,
+        "probability_of_precipitation": 94.0,
+        "temp_c": 0.8,
+        "wind_ms": 4.1,
         "symbol": "heavysnow",
-        "snow_mm_h": 1.6,
+        "snow_mm_h": 1.9,
         "ice": 0.5,
         "condition": "snow",
+        "weight": 1.0
+      },
+      {
+        "time": "2026-12-31T23:00:00Z",
+        "unknown": false,
+        "score": 0.95,
+        "precip_mm_h": 2.6,
+        "probability_of_precipitation": 99.3,
+        "temp_c": 0.7,
+        "wind_ms": 4.2,
+        "symbol": "heavysnow",
+        "snow_mm_h": 2.6,
+        "ice": 0.5,
+        "condition": "snow",
+        "weight": 1.0
+      },
+      {
+        "time": "2027-01-01T00:00:00Z",
+        "unknown": false,
+        "score": 0.95,
+        "precip_mm_h": 1.9,
+        "probability_of_precipitation": 98.5,
+        "temp_c": 0.5,
+        "wind_ms": 4.4,
+        "symbol": "heavysnow",
+        "snow_mm_h": 1.9,
+        "ice": 0.5,
+        "condition": "snow",
+        "weight": 1.0
+      },
+      {
+        "time": "2027-01-01T01:00:00Z",
+        "unknown": false,
+        "score": 0.88,
+        "precip_mm_h": 0.9,
+        "probability_of_precipitation": 96.6,
+        "temp_c": 0.4,
+        "wind_ms": 3.0,
+        "symbol": "snow",
+        "snow_mm_h": 0.9,
+        "ice": 0.5,
+        "condition": "snow",
+        "weight": 1.0
+      },
+      {
+        "time": "2027-01-01T02:00:00Z",
+        "unknown": false,
+        "score": 0.21,
+        "precip_mm_h": 0.3,
+        "probability_of_precipitation": 89.5,
+        "temp_c": 0.2,
+        "wind_ms": 2.3,
+        "symbol": "lightsnow",
+        "snow_mm_h": 0.3,
+        "ice": 0.0,
+        "condition": "snow",
+        "weight": 1.0
+      },
+      {
+        "time": "2027-01-01T03:00:00Z",
+        "unknown": false,
+        "score": 0.27999999999999997,
+        "precip_mm_h": 0.4,
+        "probability_of_precipitation": 79.2,
+        "temp_c": 0.1,
+        "wind_ms": 1.6,
+        "symbol": "snow",
+        "snow_mm_h": 0.4,
+        "ice": 0.0,
+        "condition": "snow",
+        "weight": 1.0
+      },
+      {
+        "time": "2027-01-01T04:00:00Z",
+        "unknown": false,
+        "score": 0.64,
+        "precip_mm_h": 0.2,
+        "probability_of_precipitation": 66.1,
+        "temp_c": 0.0,
+        "wind_ms": 1.6,
+        "symbol": "lightsnow",
+        "snow_mm_h": 0.2,
+        "ice": 1.0,
+        "condition": "snow",
+        "weight": 1.0
+      },
+      {
+        "time": "2027-01-01T05:00:00Z",
+        "unknown": false,
+        "score": 0.0,
+        "precip_mm_h": 0.0,
+        "probability_of_precipitation": 48.6,
+        "temp_c": -0.1,
+        "wind_ms": 1.4,
+        "symbol": "cloudy",
+        "snow_mm_h": 0.0,
+        "ice": 0.0,
+        "condition": "dry",
         "weight": 1.0
       }
     ]
   },
   "history": {
-    "snapshots": 11,
+    "snapshots": 17,
     "backfill": {
       "event_count": 8,
       "exposure_hours": 858.5,
@@ -256,89 +256,89 @@
       "source": "git history of plowbot_state.json (v1 timestamp states)"
     },
     "source": "git backfill + visits log",
-    "visits_log_snapshots": 1
+    "visits_log_snapshots": 7
   },
   "prediction": {
-    "probability_12h": 0.1937250352084381,
+    "probability_12h": 0.3202631596822838,
     "cumulative": [
       {
         "hour": 1,
-        "probability": 0.004451566650688132,
-        "weight": 0.177171
+        "probability": 0.005834267304965279,
+        "weight": 0.441879
       },
       {
         "hour": 2,
-        "probability": 0.032875068513083416,
+        "probability": 0.018912210580096955,
         "weight": 1.0
       },
       {
         "hour": 3,
-        "probability": 0.06456772871547312,
+        "probability": 0.03374280904918703,
         "weight": 1.0
       },
       {
         "hour": 4,
-        "probability": 0.0878295828297122,
+        "probability": 0.08834763319094674,
         "weight": 1.0
       },
       {
         "hour": 5,
-        "probability": 0.09514638488255667,
+        "probability": 0.1398666465905184,
         "weight": 1.0
       },
       {
         "hour": 6,
-        "probability": 0.10240449659500761,
+        "probability": 0.18847423361936122,
         "weight": 1.0
       },
       {
         "hour": 7,
-        "probability": 0.10960438874050293,
+        "probability": 0.23433492389387978,
         "weight": 1.0
       },
       {
         "hour": 8,
-        "probability": 0.11781484206930914,
+        "probability": 0.27209311355063004,
         "weight": 1.0
       },
       {
         "hour": 9,
-        "probability": 0.12594958574387616,
+        "probability": 0.2816685039080874,
         "weight": 1.0
       },
       {
         "hour": 10,
-        "probability": 0.13521404429693828,
+        "probability": 0.292527150913101,
         "weight": 1.0
       },
       {
         "hour": 11,
-        "probability": 0.1550848632267411,
+        "probability": 0.3143232375252064,
         "weight": 1.0
       },
       {
         "hour": 12,
-        "probability": 0.1937250352084381,
+        "probability": 0.3202631596822838,
         "weight": 1.0
       }
     ],
     "hazards": [
-      0.0044615043767774944,
-      0.02896609257775818,
-      0.03331893734746804,
-      0.025181911129798302,
-      0.00805365418499719,
-      0.00805365418499719,
-      0.00805365418499719,
-      0.009263907394059122,
-      0.009263907394059122,
-      0.010656029950425944,
-      0.023245833797172367,
-      0.04681136074646456
+      0.005851353130384137,
+      0.01324198056568458,
+      0.015231903289683577,
+      0.058171301332834185,
+      0.058171301332834185,
+      0.058171301332834185,
+      0.058171301332834185,
+      0.05057169987756494,
+      0.01324198056568458,
+      0.015231903289683577,
+      0.03129292797964183,
+      0.00870060121873584
     ],
     "base_rate": {
-      "snapshots": 11,
-      "events": 8,
+      "snapshots": 17,
+      "events": 10,
       "event_times": [
         "2026-11-29T17:53:54.043000Z",
         "2026-11-30T11:23:20.530000Z",
@@ -347,51 +347,53 @@
         "2026-12-16T03:39:31.633000Z",
         "2026-12-17T01:56:59.633000Z",
         "2026-12-18T14:05:40.993000Z",
-        "2026-12-19T12:06:09.717000Z"
+        "2026-12-19T12:06:09.717000Z",
+        "2026-12-31T12:20:17.400000Z",
+        "2026-12-31T12:41:38.390000Z"
       ],
-      "exposure_hours": 1142.6,
-      "rate_per_hour": 0.007001510590781364,
-      "probability_12h": 0.08058541036637235,
+      "exposure_hours": 1149.3,
+      "rate_per_hour": 0.00870060121873584,
+      "probability_12h": 0.09914161998803406,
       "probability_12h_range": [
-        0.035623078945455355,
-        0.15257183501916094
+        0.04883460790263672,
+        0.1747002167626236
       ],
       "ci_method": "exact Poisson 95%",
       "usable": true,
-      "note": "8 plow event(s) in 1143 h; baseline 8.1% per 12 h"
+      "note": "10 plow event(s) in 1149 h; baseline 9.9% per 12 h"
     },
-    "history_note": "8 plow event(s) in 1143 h; baseline 8.1% per 12 h",
+    "history_note": "10 plow event(s) in 1149 h; baseline 9.9% per 12 h",
     "beta": 2.0,
     "recent_factor": 1.0,
     "weather_normalization": 1.0,
-    "weather_normalization_held_back": false,
-    "weather_ratio": 2.4039715666606325,
+    "weather_normalization_held_back": true,
+    "weather_ratio": 3.2303603645062298,
     "max_score": 0.95,
     "unknown_hours": 0,
     "data_completeness": "ok",
-    "hours_since_last_plow": 287.72013011222225,
-    "snow_since_last_plow_mm": 4.2,
+    "hours_since_last_plow": 5.864124174444444,
+    "snow_since_last_plow_mm": 10.4,
     "reasons": [
-      "8 plow event(s) in 1143 h of history (base rate 8.1% per 12 h; exact Poisson 95%)",
+      "10 plow event(s) in 1149 h of history (base rate 9.9% per 12 h; exact Poisson 95%)",
       "peak weather score 0.95 with beta=2.0",
       "recent-status factor 1.00",
       "12/12 hours with precipitation data",
-      "weather normalization 1.00 (no forecast history)",
-      "current hour weighted 0.18 (partially elapsed)",
-      "forecast snow since last plow 4.2 mm (observed snow depth/past precipitation is not in the current data sources)"
+      "weather normalization held back: 1 forecasts/0.0 d (min 42/21 d); backfill historical weather recommended",
+      "current hour weighted 0.44 (partially elapsed)",
+      "forecast snow since last plow 10.4 mm (observed snow depth/past precipitation is not in the current data sources)"
     ]
   },
   "data_source": {
     "base_url": "https://mobiwinqa.bmsystem.se/PlogNorge",
-    "fetched_at": "2026-12-31T11:49:22.185404Z",
-    "last_visit": "2026-12-19T12:06:09.717000Z",
-    "last_visit_age_hours": 287.72,
+    "fetched_at": "2026-12-31T18:33:29.237028Z",
+    "last_visit": "2026-12-31T12:41:38.390000Z",
+    "last_visit_age_hours": 5.86,
     "visits_returned": 1886
   },
   "validation": {
     "status": "insufficient_data",
     "scored": 0,
-    "pending": 1,
+    "pending": 2,
     "min_samples": 20,
     "brier_weather": null,
     "brier_baseline": null,
@@ -411,7 +413,7 @@
     },
     "bootstrap_iterations": 1000,
     "beats_baseline": null,
-    "generated_at": "2026-12-31T11:49:27.676122Z",
+    "generated_at": "2026-12-31T18:33:33.194701Z",
     "note": "No settled winter (Nov-Mar) prediction outcomes yet; logging predictions and outcomes."
   }
 }
