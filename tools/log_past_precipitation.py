@@ -1,34 +1,27 @@
 #!/usr/bin/env python3
-"""Append new MET Frost past-precipitation observations to data/precipitation_log.jsonl.
+"""Append past precipitation/snow observations from Open-Meteo's archive.
 
-The log is append-only and configured with merge=union in .gitattributes; the
-workflow pulls with --rebase before pushing so concurrent runs cannot lose
-entries. Runs without a Frost source or client ID exit 0 and log nothing, so
-the scheduled job does not fail while the repository is being configured.
+Open-Meteo's Historical Weather API needs no API key (free, non-commercial
+use). The archive has a few-day lag, so the job backfills the last N days
+daily. data/precipitation_log.jsonl is merge=union and the workflow rebases.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import sys
 import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping
 
 import requests
 
 REPO = Path(__file__).resolve().parents[1]
 CONFIG = REPO / "config.toml"
 LOG = REPO / "data" / "precipitation_log.jsonl"
-FROST_OBSERVATIONS = "https://frost.met.no/observations/v0.jsonld"
-FROST_AVAILABLE_TIME_SERIES = "https://frost.met.no/observations/availableTimeSeries/v0.jsonld"
-FIXTURE = REPO / "tests" / "fixtures" / "frost_observations.json"
-# Frost element IDs: aggregated hourly precipitation and snow depth. Confirm
-# both for the station with --check-elements (observations/availableTimeSeries).
-DEFAULT_ELEMENTS = ("sum(precipitation_amount PT1H)", "surface_snow_thickness")
-DEFAULT_LOOKBACK_HOURS = 24
+ARCHIVE = "https://archive-api.open-meteo.com/v1/archive"
+DEFAULT_VARIABLES = ("precipitation", "snowfall", "snow_depth")
+DEFAULT_LOOKBACK_DAYS = 7
 
 
 def _load_config() -> dict[str, Any]:
@@ -57,53 +50,37 @@ def _read_log() -> list[dict[str, Any]]:
     return entries
 
 
-def _key(entry: Mapping[str, Any]) -> tuple[str, str, str, str]:
-    return (
-        str(entry.get("source", "")),
-        str(entry.get("referenceTime", "")),
-        str(entry.get("elementId", "")),
-        str(entry.get("timeOffset", "")),
-    )
+def _key(entry: Mapping[str, Any]) -> tuple[str, str]:
+    return (str(entry.get("source", "")), str(entry.get("time", "")))
 
 
-def parse_observations(
-    payload: Mapping[str, Any], source: str | None = None
+def _parse_archive(
+    payload: Mapping[str, Any],
+    variables: Iterable[str] = DEFAULT_VARIABLES,
+    source: str = "open-meteo",
 ) -> list[dict[str, Any]]:
-    """Normalize a Frost observations JSON-LD response into log entries.
-
-    Frost returns one item per reference time/source, each with an observations
-    list; each observation carries elementId/value/timeOffset/unit.
-    """
+    """Convert an Open-Meteo hourly archive payload into log records."""
+    hourly = payload.get("hourly") or {}
+    times = hourly.get("time") or []
+    variables = list(variables)
     entries: list[dict[str, Any]] = []
-    for item in payload.get("data", []):
-        if not isinstance(item, Mapping):
-            continue
-        reference_time = item.get("referenceTime")
-        item_source = str(item.get("sourceId") or source or "")
-        for observation in item.get("observations", []) or []:
-            if not isinstance(observation, Mapping):
-                continue
-            element = observation.get("elementId")
-            value = observation.get("value")
-            time_offset = observation.get("timeOffset")
-            unit = observation.get("unit")
-            if reference_time and element and value is not None:
-                entries.append(
-                    {
-                        "source": item_source,
-                        "referenceTime": reference_time,
-                        "elementId": element,
-                        "value": value,
-                        "unit": unit,
-                        "timeOffset": time_offset,
-                        "fetched_at": _iso_now(),
-                    }
-                )
+    for index, timestamp in enumerate(times):
+        entry: dict[str, Any] = {
+            "source": source,
+            "time": timestamp,
+            "fetched_at": _iso_now(),
+        }
+        for variable in variables:
+            values = hourly.get(variable) or []
+            if index < len(values) and values[index] is not None:
+                entry[variable] = values[index]
+        if any(variable in entry for variable in variables):
+            entries.append(entry)
     return entries
 
 
 def append_entries(entries: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Append entries not already in the log; return the appended entries."""
+    """Append records not already in the log; return the appended records."""
     existing = {_key(entry) for entry in _read_log()}
     new: list[dict[str, Any]] = [dict(entry) for entry in entries if _key(entry) not in existing]
     if new:
@@ -114,112 +91,49 @@ def append_entries(entries: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]
     return new
 
 
-def _last_time(entries: Sequence[Mapping[str, Any]]) -> datetime | None:
-    times: list[datetime] = []
-    for entry in entries:
-        raw = entry.get("referenceTime") or entry.get("time")
-        if raw is None:
-            continue
-        try:
-            times.append(datetime.fromisoformat(str(raw).replace("Z", "+00:00")))
-        except ValueError:
-            continue
-    return max(times) if times else None
-
-
-def _auth(client_id: str, client_secret: str):
-    # Frost accepts the client ID with an empty password for open data.
-    return (client_id, client_secret) if client_secret else (client_id, "")
-
-
-def _fetch(
-    source: str,
-    elements: Sequence[str],
-    start: datetime,
-    end: datetime,
-    client_id: str,
-    client_secret: str,
+def _fetch_archive(
+    location: Mapping[str, Any],
+    variables: Iterable[str],
+    start_date: str,
+    end_date: str,
+    timezone: str,
 ):
-    return requests.get(
-        FROST_OBSERVATIONS,
-        params={
-            "sources": source,
-            "elements": ",".join(elements),
-            "referencetime": (
-                f"{start.isoformat().replace('+00:00', 'Z')}/"
-                f"{end.isoformat().replace('+00:00', 'Z')}"
-            ),
-        },
-        auth=_auth(client_id, client_secret),
-        timeout=30,
-    )
+    params = {
+        "latitude": location["latitude"],
+        "longitude": location["longitude"],
+        "start_date": start_date,
+        "end_date": end_date,
+        "hourly": ",".join(variables),
+        "timezone": timezone,
+    }
+    return requests.get(ARCHIVE, params=params, timeout=30)
 
 
-def _check_elements(
-    source: str,
-    elements: Sequence[str],
-    client_id: str,
-    client_secret: str,
-) -> None:
-    end = datetime.now(timezone.utc)
-    start = end - timedelta(hours=DEFAULT_LOOKBACK_HOURS)
-    response = requests.get(
-        FROST_AVAILABLE_TIME_SERIES,
-        params={
-            "sources": source,
-            "elements": ",".join(elements),
-            "referencetime": (
-                f"{start.isoformat().replace('+00:00', 'Z')}/"
-                f"{end.isoformat().replace('+00:00', 'Z')}"
-            ),
-        },
-        auth=_auth(client_id, client_secret),
-        timeout=30,
+def main() -> int:
+    config = _load_config()
+    past = config.get("past_precipitation") or {}
+    variables = past.get("variables") or list(DEFAULT_VARIABLES)
+    lookback_days = int(past.get("lookback_days") or DEFAULT_LOOKBACK_DAYS)
+    location = config.get("location") or {}
+    if "latitude" not in location or "longitude" not in location:
+        print("config.toml [location] latitude/longitude missing; skipping.")
+        return 0
+    tz = (config.get("post") or {}).get("timezone", "UTC")
+    end = datetime.now(timezone.utc) - timedelta(days=1)
+    start = end - timedelta(days=lookback_days)
+    response = _fetch_archive(
+        location,
+        variables,
+        start.date().isoformat(),
+        end.date().isoformat(),
+        tz,
     )
     response.raise_for_status()
-    payload = response.json()
-    print(json.dumps(payload, indent=2, sort_keys=True))
-    text = json.dumps(payload)
-    missing = [element for element in elements if element not in text]
-    if missing:
-        print("Not found in the available time series: " + ", ".join(missing))
-    else:
-        print("All requested elements appear in the available time series response.")
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
-    config = _load_config().get("frost") or {}
-    source = str(config.get("source_id") or os.environ.get("FROST_SOURCE_ID") or "").strip()
-    elements = config.get("elements") or list(DEFAULT_ELEMENTS)
-    lookback_hours = int(config.get("lookback_hours") or DEFAULT_LOOKBACK_HOURS)
-    client_id = os.environ.get("MET_FROST_CLIENT_ID", "").strip()
-    client_secret = os.environ.get("MET_FROST_CLIENT_SECRET", "").strip()
-    if not source:
-        print("Frost source_id not set in config.toml [frost]; skipping past-precipitation log.")
-        return 0
-    if not client_id:
-        print("MET_FROST_CLIENT_ID secret not set; skipping past-precipitation log.")
-        return 0
-
-    if "--check-elements" in args:
-        _check_elements(source, elements, client_id, client_secret)
-        return 0
-
-    entries = _read_log()
-    last = _last_time(entries)
-    end = datetime.now(timezone.utc)
-    start = (last or end) - timedelta(hours=lookback_hours)
-    response = _fetch(source, elements, start, end, client_id, client_secret)
-    response.raise_for_status()
-    payload = response.json()
-    if "--save-response" in args:
-        FIXTURE.parent.mkdir(parents=True, exist_ok=True)
-        FIXTURE.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        print(f"Saved real Frost response to {FIXTURE}.")
-        return 0
-    new = append_entries(parse_observations(payload, source))
-    print(f"Frost: appended {len(new)} new observation(s) for {source}.")
+    new = append_entries(_parse_archive(response.json(), variables))
+    print(
+        f"Open-Meteo: appended {len(new)} new hourly record(s) "
+        f"for {start.date()}..{end.date()}."
+    )
     return 0
 
 
