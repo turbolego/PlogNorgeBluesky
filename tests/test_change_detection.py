@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 from datetime import datetime, timedelta
 from unittest.mock import patch
@@ -231,9 +232,13 @@ class MainPostStateTests(unittest.TestCase):
 
     def run_main(self, post_result: bool):
         near = [near_seg("1", "#ff0000")]
-        with patch.object(plowbot, "get_plognorge_data", return_value=(GROUP, [])), \
+        # Provide a stub render_map module: importing the real one pulls in
+        # Pillow, which the unit-test job does not install.
+        fake_render_map = types.ModuleType("render_map")
+        setattr(fake_render_map, "render_map", lambda *a, **k: None)
+        with patch.dict(sys.modules, {"render_map": fake_render_map}), \
+             patch.object(plowbot, "get_plognorge_data", return_value=(GROUP, [])), \
              patch.object(plowbot, "segments_near_target", return_value=near), \
-             patch("render_map.render_map", return_value=None), \
              patch.object(plowbot, "post_to_bluesky", return_value=post_result) as post:
             sys.argv = ["plowbot.py"]
             rc = plowbot.main()
