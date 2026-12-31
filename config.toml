@@ -49,3 +49,14 @@ tile_url = "https://tile.opentopomap.org/{z}/{x}/{y}.png"
 attribution = "© OpenStreetMap-bidragsytere, © OpenTopoMap (CC-BY-SA)"
 # Optional path to a .ttf font. Empty = auto-detect a system font.
 font = ""
+
+[frost]
+# MET Frost source/station ID for past-precipitation logging (find it in the
+# Frost UI/API metadata). Leave empty to skip logging until you set it.
+source_id = ""
+# Frost element IDs to log (aggregated hourly precipitation and snow depth).
+# Confirm both exist for your station with:
+#   python tools/log_past_precipitation.py --check-elements
+elements = ["sum(precipitation_amount PT1H)", "surface_snow_thickness"]
+# Lookback window for the first run / when the log is empty.
+lookback_hours = 24
