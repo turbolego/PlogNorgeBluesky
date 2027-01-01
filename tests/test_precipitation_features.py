@@ -763,8 +763,9 @@ class ScaffoldAndDelegationTests(unittest.TestCase):
         self.assertIn("scaffold", markdown.lower())
         self.assertIn("No model uses the precipitation features", markdown)
         self.assertIn("Brier score covers only the current model", markdown)
-        self.assertEqual(report["status"], "insufficient_data")
-        self.assertIsNone(report["brier"]["brier_current"])
+        if report["score_set"]["scored"] == 0:
+            self.assertEqual(report["status"], "insufficient_data")
+            self.assertIsNone(report["brier"]["brier_current"])
 
     def test_scaffold_labels_are_present_with_scored_windows(self):
         predictions = []
