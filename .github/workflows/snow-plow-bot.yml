@@ -41,8 +41,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run tests
-        run: python -m unittest discover -s tests -v
+      # Run the bot's own change-detection tests, not the whole suite: the
+      # precipitation experiment's live-data assertions are volatile (its
+      # predictions log grows and scores over time) and must not block snow-plow
+      # posts. The full suite still runs on pull requests via tests.yml.
+      - name: Run bot tests
+        run: python -m unittest discover -s tests -p "test_change_detection.py" -v
 
       - name: Log PlogNorge live vehicle check
         continue-on-error: true
