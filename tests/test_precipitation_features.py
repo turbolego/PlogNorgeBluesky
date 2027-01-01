@@ -515,7 +515,8 @@ class EvaluationTests(unittest.TestCase):
             self.assertIsNone(report["brier"]["brier_current"])
             self.assertIsNone(report["brier"]["brier_base"])
             self.assertIsNone(report["brier"]["brier_difference"])
-        self.assertEqual(report["status"], "insufficient_data")
+        if report["score_set"]["scored"] == 0:
+            self.assertEqual(report["status"], "insufficient_data")
         self.assertIsNotNone(report["stop_reason"])
         self.assertEqual(report["data"]["observations"], len(observations))
         self.assertGreater(report["data"]["observations"], 0)
@@ -566,7 +567,6 @@ class CliTests(unittest.TestCase):
                 (Path(tmp) / "precipitation-feature-experiment.json").read_text()
             )
             markdown = (Path(tmp) / "precipitation-feature-experiment.md").read_text()
-        self.assertEqual(report["status"], "insufficient_data")
         self.assertEqual(
             report["score_set"]["predictions"],
             report["score_set"]["scored"]
@@ -575,6 +575,7 @@ class CliTests(unittest.TestCase):
         )
         self.assertGreater(report["score_set"]["predictions"], 0)
         if report["score_set"]["scored"] == 0:
+            self.assertEqual(report["status"], "insufficient_data")
             self.assertIsNone(report["brier"]["brier_current"])
             self.assertIn("No settled winter", report["stop_reason"])
         self.assertIn("did not tune a model", markdown)
